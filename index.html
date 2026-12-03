@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>到底做了几次？Replicate Audit</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="app-header">
+      <h1>到底做了几次？</h1>
+      <p class="subtitle">Replicate Audit · 核对图注里的样本量 n</p>
+    </header>
+
+    <!-- 数据源选择 -->
+    <section class="card" id="section-source">
+      <h2>数据源</h2>
+      <div class="source-row">
+        <label class="btn">
+          导入 CSV
+          <input type="file" id="file-input" accept=".csv,text/csv" hidden />
+        </label>
+        <button class="btn ghost" id="btn-reset-sample" type="button">恢复自制样例</button>
+        <span class="filename" id="filename-display">当前：自制样例</span>
+      </div>
+    </section>
+
+    <!-- 预览与列映射 -->
+    <section class="card" id="section-preview-mapping" hidden>
+      <h2>预览与列映射</h2>
+      <div class="preview-table-wrap">
+        <table class="preview-table" id="preview-table"></table>
+      </div>
+      <div class="mapping-row">
+        <label>
+          处理组列
+          <select id="map-group"></select>
+        </label>
+        <label>
+          实验单位编号列
+          <select id="map-unit"></select>
+        </label>
+        <label>
+          读数列
+          <select id="map-value"></select>
+        </label>
+      </div>
+      <div class="mapping-error" id="mapping-error" hidden></div>
+      <div class="unit-meaning-row">
+        <label for="unit-meaning">实验单位含义</label>
+        <input type="text" id="unit-meaning" placeholder="例如：独立接受处理的材料编号" />
+      </div>
+    </section>
+
+    <!-- 错误提示 -->
+    <section class="card error-card" id="section-errors" hidden>
+      <h2>导入/校验错误</h2>
+      <ul id="error-list" class="error-list"></ul>
+    </section>
+
+    <!-- 核对结果 -->
+    <section class="card" id="section-results" hidden>
+      <h2>核对结果</h2>
+      <div id="results-grid" class="results-grid"></div>
+      <div class="conflict-box" id="conflict-box" hidden>
+        <h3>跨组编号冲突</h3>
+        <p>以下实验单位编号同时出现在两个处理组，暂停核对。请确认这是编号复用还是配对设计。</p>
+        <ul id="conflict-list"></ul>
+      </div>
+    </section>
+
+    <!-- 下载 -->
+    <section class="card" id="section-download" hidden>
+      <div class="download-row">
+        <button class="btn primary" id="btn-download" type="button" disabled>下载 replicate-audit-report.md</button>
+        <span id="download-status" class="download-status"></span>
+      </div>
+    </section>
+
+    <footer class="app-footer">
+      <p>全部数据在本地浏览器处理 · 离线可用</p>
+    </footer>
+  </main>
+
+  <script defer src="audit.js"></script>
+  <script defer src="app.js"></script>
+</body>
+</html>
