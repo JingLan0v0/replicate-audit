@@ -172,7 +172,6 @@
           physicalLine++;
           if (i + 1 < n && text[i + 1] === '\n') {
             curField += '\n';
-            physicalLine++;
             i += 2;
           } else {
             i++;
@@ -250,6 +249,21 @@
         line: 1,
         message: '首个物理行之前（之间）存在物理空行；请确认这就是你的表头行（表头前不应有物理空行）。目前把第一个非空行当作表头。',
       });
+    }
+
+    // 拒绝已闭合的跨行引号字段
+    // 在切出表头之前扫描完整行列表，让表头行（result.rows[0]）也被检查到
+    // 物理起点用各行的 physicalLine（含表头行）；CRLF 合并为一次物理换行
+    for (const r of result.rows) {
+      for (const f of r.fields) {
+        if (f != null && (f.indexOf('\n') >= 0 || f.indexOf('\r') >= 0)) {
+          result.errors.push({
+            line: r.physicalLine,
+            message: '字段跨行：引号已闭合但字段内包含真实换行符；请把跨行内容拆成单独行，普通带引号逗号、转义双引号和独立空白行不受影响',
+          });
+          break;
+        }
+      }
     }
 
     result.headers = result.rows[0].fields.map((h) => h.trim());

@@ -59,11 +59,18 @@
 
   /* ================================================================
    * loadCSV —— 统一入口，重置所有状态
+   * opts.seq 调用方已预占坑的 seq；不传则自增（每次导入/恢复只增一次）
    * 非 forceDefaults 时清空 meaning 和 n
    * ================================================================ */
   function loadCSV(rawText, fileName, opts) {
     const options = opts || {};
-    const mySeq = ++state.loadSeq;
+    const mySeq = options.seq != null ? options.seq : ++state.loadSeq;
+
+    // 先锁列映射和实验单位输入（解析完成后统一解锁）
+    mapGroupSel.disabled = true;
+    mapUnitSel.disabled = true;
+    mapValueSel.disabled = true;
+    unitMeaningInput.disabled = true;
 
     // 立刻清空旧结果
     state.sourceFileName = fileName;
@@ -85,7 +92,7 @@
 
     // 解析
     const parsed = Audit.parseCSV(rawText);
-    if (mySeq !== state.loadSeq) return; // 竞态保护
+    if (mySeq !== state.loadSeq) return; // 竞态保护，旧请求被丢弃
     state.parsed = parsed;
     state.errors = parsed.errors.slice();
 
@@ -96,6 +103,12 @@
     // 自动匹配
     state.colMap = Audit.autoMapColumns(parsed.headers);
     syncSelectsFromMap();
+
+    // 解析完成，解锁列映射和实验单位输入
+    mapGroupSel.disabled = false;
+    mapUnitSel.disabled = false;
+    mapValueSel.disabled = false;
+    unitMeaningInput.disabled = false;
 
     revalidateAndCount();
 
@@ -172,6 +185,11 @@
    * 核心校验：解析 + 映射 + 数据 + 恰好两组 + 无冲突
    * ================================================================ */
   function revalidateAndCount() {
+    // 读取中（parsed=null）、解析失败、或列映射 / 实验单位输入被锁
+    // → 拒绝重新核对，阻止拿旧数据在读取失败时偷偷出结果
+    if (!state.parsed || state.parsed === null) return;
+    if (mapGroupSel.disabled) return;
+
     readColMapFromSelects();
 
     // 映射错误
@@ -209,10 +227,13 @@
       for (const e of validateOut.errors) allErrors.push(e);
     }
 
-    // 恰好两组检查
+    // 恰好两组检查（只有解析/映射/校验都干净才检查组数）
     let groupCountError = null;
-    if (mappingErrorList.length === 0 && parsed.errors.length === 0) {
-      // 只有当解析和映射都没结构性错误时才检查组数
+    if (
+      mappingErrorList.length === 0 &&
+      parsed.errors.length === 0 &&
+      validateOut.errors.length === 0
+    ) {
       if (validateOut.groups.length === 0) {
         groupCountError = { line: 1, message: '没有有效的处理组，无法进行核对' };
       } else if (validateOut.groups.length !== 2) {
@@ -227,10 +248,13 @@
     state.errors = allErrors;
     renderErrors();
 
-    // 无记录 / 无组 / 组数不对
+    // 统一守卫：只要 allErrors 非空就不计数、不生成正式结论
+    // 包括解析错误、映射错误、校验错误、组数不对、无可用记录等
     if (
+      allErrors.length > 0 ||
       parsed.errors.length > 0 ||
       mappingErrorList.length > 0 ||
+      validateOut.errors.length > 0 ||
       groupCountError ||
       validateOut.records.length === 0
     ) {
@@ -405,19 +429,21 @@
     const nVal = state.annotatedN[group] || '';
     const nNum = Number(nVal);
 
-    let badge;
+    let cls, txt;
     if (nVal === '') {
-      badge = `<span class="status-badge status-invalid">请填写 n</span>`;
+      cls = 'status-invalid'; txt = '请填写 n';
     } else if (!Number.isFinite(nNum) || !Number.isInteger(nNum) || nNum <= 0) {
-      badge = `<span class="status-badge status-invalid">非法输入（需正整数）</span>`;
+      cls = 'status-invalid'; txt = '非法输入（需正整数）';
     } else if (nNum === r.uniqueUnitCount) {
-      badge = `<span class="status-badge status-match">一致</span>`;
+      cls = 'status-match'; txt = '一致';
     } else {
-      badge = `<span class="status-badge status-mismatch">需核对</span>`;
+      cls = 'status-mismatch'; txt = '需核对';
     }
-    // 直接更新 innerHTML，不替换元素本身，保证 data-status-index 不变
     const el = document.querySelector(`[data-status-index="${idx}"]`);
-    if (el) el.innerHTML = badge;
+    if (!el) return;
+    // 直接在同一个 span 上更新 class 和 textContent，保留 data-status-index
+    el.className = 'status-badge ' + cls;
+    el.textContent = txt;
   }
 
   /* ---------- 下载按钮 ---------- */
@@ -464,28 +490,82 @@
   fileInput.addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    const mySeq = ++state.loadSeq; // 提前占坑
+
+    // 【立刻在 arrayBuffer() 之前】占坑 + 彻底清空 + 锁交互 + 停用下载 + 显示读取状态
+    const mySeq = ++state.loadSeq;
+    state.sourceFileName = file.name;
+    state.unitMeaning = '';
+    state.annotatedN = Object.create(null);
+    state.groupResults = Object.create(null);
+    state.conflicts = [];
+    state.errors = [{ line: '—', message: `正在读取 ${file.name}…` }];
+    state.hasValidData = false;
+    state.groupKeys = [];
+    state.parsed = null;
+    state.colMap = { group: -1, unit: -1, value: -1 };
+
+    // 清空预览 + 清空列映射下拉 options（防止读取时还显示上一份文件的表头）
+    previewTable.innerHTML = '';
+    mapGroupSel.innerHTML = '<option value="-1">— 未选择 —</option>';
+    mapUnitSel.innerHTML = '<option value="-1">— 未选择 —</option>';
+    mapValueSel.innerHTML = '<option value="-1">— 未选择 —</option>';
+    unitMeaningInput.value = '';
+
+    // 锁所有交互控件 → 读取中 / 失败时无法手动触发重新核对
+    mapGroupSel.disabled = true;
+    mapUnitSel.disabled = true;
+    mapValueSel.disabled = true;
+    unitMeaningInput.disabled = true;
+
+    btnDownload.disabled = true;
+    downloadStatus.style.color = '#0969da';
+    downloadStatus.textContent = `正在读取 ${file.name}…`;
+    filenameDisplay.textContent = `当前：${file.name}（读取中）`;
+    hideResults();
+    renderErrors();
+
+    // 先清空文件选择器 → 让同一路径/同一文件可以再次导入
+    fileInput.value = '';
+
+    let text;
     try {
       const buf = await file.arrayBuffer();
-      if (mySeq !== state.loadSeq) return; // 竞态：后来的请求已经开始
+      if (mySeq !== state.loadSeq) return; // 后来的请求已经占坑，旧 async 放弃
       const decoder = new TextDecoder('utf-8');
-      const text = decoder.decode(buf);
-      if (mySeq !== state.loadSeq) return; // 解码期间又有新请求
-      filenameDisplay.textContent = `当前：${file.name}`;
-      loadCSV(text, file.name, { forceDefaults: false });
+      text = decoder.decode(buf);
+      if (mySeq !== state.loadSeq) return;
     } catch (err) {
-      console.error(err);
-      if (mySeq === state.loadSeq) {
-        alert('读取文件失败：' + (err && err.message ? err.message : err));
-      }
-    } finally {
-      if (mySeq === state.loadSeq) fileInput.value = '';
+      if (mySeq !== state.loadSeq) return;
+      // 读取失败 → 页面内说明原因，保持列映射/单位输入锁定，保持下载停用
+      const msg = (err && err.message ? err.message : String(err)) +
+        '（可能文件被占用、损坏或不可读）';
+      state.errors = [{ line: '—', message: `读取文件失败：${msg}` }];
+      state.hasValidData = false;
+      btnDownload.disabled = true;
+      downloadStatus.style.color = '#cf222e';
+      downloadStatus.textContent = '读取失败';
+      filenameDisplay.textContent = `读取失败：${file.name}`;
+      hideResults();
+      renderErrors();
+      // select / unitMeaningInput 保持 disabled，state.parsed 保持 null
+      return;
     }
+
+    if (mySeq !== state.loadSeq) return;
+
+    downloadStatus.style.color = '';
+    downloadStatus.textContent = '';
+    filenameDisplay.textContent = `当前：${file.name}`;
+
+    // 交给 loadCSV，复用同一个 mySeq（一次导入只增一次 loadSeq）
+    loadCSV(text, file.name, { forceDefaults: false, seq: mySeq });
   });
 
   btnResetSample.addEventListener('click', () => {
+    // 恢复样例也先占坑，覆盖任何进行中的 async 读取
+    const seq = ++state.loadSeq;
     filenameDisplay.textContent = '当前：自制样例';
-    loadCSV(Audit.DEFAULT_CSV, '自制样例', { forceDefaults: true });
+    loadCSV(Audit.DEFAULT_CSV, '自制样例', { forceDefaults: true, seq });
   });
 
   [mapGroupSel, mapUnitSel, mapValueSel].forEach((sel) => {
