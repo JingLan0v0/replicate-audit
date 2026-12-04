@@ -1,0 +1,2069 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>到底做了几次？Replicate Audit</title>
+  <style>
+/* inlined from styles.css */
+/* ---------- 基础 ---------- */
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color: #1f2328;
+  background: #f6f8fa;
+  line-height: 1.5;
+}
+
+.container {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px 16px 80px;
+}
+
+/* ---------- 头部 ---------- */
+.app-header { text-align: center; margin: 16px 0 24px; }
+.app-header h1 { margin: 0; font-size: 28px; }
+.subtitle { margin: 6px 0 0; color: #57606a; }
+
+/* ---------- 卡片 ---------- */
+.card {
+  background: #fff;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  box-shadow: 0 1px 0 rgba(27, 31, 36, 0.04);
+}
+.card h2 { margin: 0 0 12px; font-size: 18px; }
+.card h3 { margin: 16px 0 8px; font-size: 15px; }
+
+/* ---------- 按钮 ---------- */
+.btn {
+  display: inline-block;
+  background: #0969da;
+  color: #fff;
+  border: 1px solid rgba(27, 31, 36, 0.15);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 14px;
+  cursor: pointer;
+  text-align: center;
+  line-height: 1.4;
+  transition: background 0.15s;
+}
+.btn:hover { background: #0550ae; }
+.btn.ghost { background: #fff; color: #1f2328; }
+.btn.ghost:hover { background: #f3f4f6; }
+.btn.primary { background: #1a7f37; }
+.btn.primary:hover { background: #15662e; }
+.btn.primary:disabled { background: #94d3a2; cursor: not-allowed; }
+
+/* ---------- 数据源 ---------- */
+.source-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.filename { color: #57606a; font-size: 13px; }
+
+/* ---------- 预览表格 ---------- */
+.preview-table-wrap { overflow-x: auto; margin-bottom: 12px; }
+.preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.preview-table th,
+.preview-table td {
+  border: 1px solid #d0d7de;
+  padding: 4px 8px;
+  text-align: left;
+  white-space: nowrap;
+}
+.preview-table th { background: #f6f8fa; }
+
+/* ---------- 列映射 ---------- */
+.mapping-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.mapping-row label {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  color: #57606a;
+  gap: 4px;
+}
+.mapping-row select {
+  padding: 6px 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  font-size: 14px;
+  background: #fff;
+  color: #1f2328;
+}
+.mapping-error {
+  margin-top: 8px;
+  padding: 8px 12px;
+  background: #ffebe9;
+  border: 1px solid #ffcecb;
+  border-radius: 6px;
+  color: #cf222e;
+  font-size: 13px;
+}
+
+.unit-meaning-row {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.unit-meaning-row label { font-size: 13px; color: #57606a; }
+.unit-meaning-row input {
+  padding: 6px 10px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+/* ---------- 错误卡片 ---------- */
+.error-card { border-color: #ffcecb; background: #fff8f7; }
+.error-card h2 { color: #cf222e; }
+.error-list { margin: 0; padding-left: 20px; }
+.error-list li { margin-bottom: 6px; color: #cf222e; font-size: 13px; }
+
+/* ---------- 核对结果 ---------- */
+.results-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.group-result {
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  padding: 14px 16px;
+  background: #fbfcff;
+}
+.group-result h3 { margin: 0 0 10px; font-size: 16px; }
+.count-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 14px;
+}
+.count-row .count-num {
+  font-weight: 600;
+  color: #0969da;
+}
+.n-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  flex-wrap: wrap;
+}
+.n-input-row input {
+  width: 80px;
+  padding: 4px 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.status-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.status-match { background: #dafbe1; color: #1a7f37; }
+.status-mismatch { background: #ffebe9; color: #cf222e; }
+.status-invalid { background: #eaeef2; color: #57606a; }
+
+.unit-list {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  border-top: 1px solid #eaeef2;
+}
+.unit-list > li {
+  border-bottom: 1px solid #eaeef2;
+}
+.unit-list > li > button {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 8px 4px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  color: #1f2328;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.unit-list > li > button:hover { background: #f6f8fa; }
+.unit-list > li > button::after {
+  content: "展开";
+  font-size: 12px;
+  font-weight: 400;
+  color: #57606a;
+}
+.unit-list > li.expanded > button::after { content: "收起"; }
+.unit-detail {
+  display: none;
+  padding: 0 4px 10px 4px;
+  font-size: 13px;
+  color: #57606a;
+}
+.unit-list > li.expanded .unit-detail { display: block; }
+.unit-detail ul { margin: 4px 0; padding-left: 20px; }
+.unit-detail li { margin-bottom: 2px; }
+
+/* ---------- 冲突 ---------- */
+.conflict-box {
+  margin-top: 16px;
+  padding: 12px 16px;
+  background: #fff8c5;
+  border: 1px solid #d4a72c;
+  border-radius: 6px;
+  color: #9a6700;
+}
+.conflict-box p { margin: 0 0 8px; font-size: 13px; }
+.conflict-box ul { margin: 0; padding-left: 20px; font-size: 13px; }
+
+/* ---------- 下载 ---------- */
+.download-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.download-status { font-size: 13px; color: #57606a; }
+
+/* ---------- 页脚 ---------- */
+.app-footer { text-align: center; margin-top: 32px; color: #8c959f; font-size: 12px; }
+
+/* ---------- 公开案例统计 ---------- */
+.paper-meta {
+  background: #f6f8fa;
+  border-left: 3px solid #0969da;
+  padding: 10px 14px;
+  border-radius: 4px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  color: #1f2328;
+}
+.paper-meta a { color: #0969da; text-decoration: none; }
+.paper-meta a:hover { text-decoration: underline; }
+.paper-meta .meta-row { margin: 2px 0; }
+
+.stats-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.stats-col {
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 14px 16px;
+  font-size: 13px;
+}
+.stats-col-wrong { background: #fff8c5; border-color: #d4a72c; }
+.stats-col-correct { background: #f0f6fc; border-color: #54aeff; }
+.stats-col h3 { margin: 0 0 4px 0; font-size: 14px; }
+.stats-col .tag-wrong {
+  background: #d4a72c; color: #fff; font-size: 11px;
+  padding: 2px 8px; border-radius: 10px; font-weight: 600;
+}
+.stats-col .tag-correct {
+  background: #1f883d; color: #fff; font-size: 11px;
+  padding: 2px 8px; border-radius: 10px; font-weight: 600;
+}
+.stats-col .stats-note { margin: 0 0 10px; color: #57606a; font-size: 12px; }
+
+.stats-body { display: grid; gap: 4px; }
+.stats-body .kv {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 0;
+  border-bottom: 1px dashed #d0d7de;
+}
+.stats-body .kv:last-child { border-bottom: none; }
+.stats-body .kv .k { color: #57606a; }
+.stats-body .kv .v { font-weight: 600; font-family: "SF Mono", Consolas, monospace; font-size: 13px; }
+.stats-body .ci { font-size: 12px; color: #57606a; }
+.stats-body .sig-no { color: #1a7f37; font-weight: 600; }
+.stats-body .sig-yes { color: #cf222e; font-weight: 600; }
+.stats-body .stats-error { color: #cf222e; padding: 4px; }
+
+.unit-mean-list { margin: 8px 0 10px 0; }
+.unit-mean-group { margin-bottom: 8px; }
+.unit-mean-group h4 { margin: 0 0 2px 0; font-size: 12px; color: #57606a; }
+.unit-mean-group table { font-size: 12px; width: 100%; border-collapse: collapse; }
+.unit-mean-group th, .unit-mean-group td {
+  text-align: left; padding: 2px 6px; border-bottom: 1px solid #eaeef2;
+}
+.unit-mean-group th { color: #57606a; font-weight: 500; }
+.unit-mean-group td.num { font-family: "SF Mono", Consolas, monospace; text-align: right; }
+
+.stats-assumptions {
+  margin-top: 14px; padding: 10px 14px; background: #fff;
+  border: 1px solid #d0d7de; border-radius: 6px; font-size: 12px; color: #57606a;
+}
+.stats-assumptions h4 { margin: 0 0 4px 0; font-size: 13px; color: #1f2328; }
+.stats-assumptions ul { margin: 0; padding-left: 20px; }
+.stats-assumptions li { margin-bottom: 2px; }
+
+/* ---------- 响应式：窄屏 ----------
+ * 放在最后以确保层叠顺序正确（特异性相同时后定义者生效）
+ */
+@media (max-width: 640px) {
+  .mapping-row { grid-template-columns: 1fr; }
+  .results-grid { grid-template-columns: 1fr; }
+  .app-header h1 { font-size: 22px; }
+  .card { padding: 14px; }
+  .stats-columns { grid-template-columns: 1fr; }
+}
+
+</style>
+</head>
+<body>
+  <main class="container">
+    <header class="app-header">
+      <h1>到底做了几次？</h1>
+      <p class="subtitle">Replicate Audit · 核对图注里的样本量 n</p>
+    </header>
+
+    <!-- 数据源选择 -->
+    <section class="card" id="section-source">
+      <h2>数据源</h2>
+      <div class="source-row">
+        <label class="btn">
+          导入 CSV
+          <input type="file" id="file-input" accept=".csv,text/csv" hidden />
+        </label>
+        <button class="btn ghost" id="btn-reset-sample" type="button">恢复自制样例</button>
+        <button class="btn ghost" id="btn-load-paper" type="button">加载公开论文案例</button>
+        <span class="filename" id="filename-display">当前：自制样例</span>
+      </div>
+    </section>
+
+    <!-- 预览与列映射 -->
+    <section class="card" id="section-preview-mapping" hidden>
+      <h2>预览与列映射</h2>
+      <div class="preview-table-wrap">
+        <table class="preview-table" id="preview-table"></table>
+      </div>
+      <div class="mapping-row">
+        <label>
+          处理组列
+          <select id="map-group"></select>
+        </label>
+        <label>
+          实验单位编号列
+          <select id="map-unit"></select>
+        </label>
+        <label>
+          读数列
+          <select id="map-value"></select>
+        </label>
+      </div>
+      <div class="mapping-error" id="mapping-error" hidden></div>
+      <div class="unit-meaning-row">
+        <label for="unit-meaning">实验单位含义</label>
+        <input type="text" id="unit-meaning" placeholder="例如：独立接受处理的材料编号" />
+      </div>
+    </section>
+
+    <!-- 错误提示 -->
+    <section class="card error-card" id="section-errors" hidden>
+      <h2>导入/校验错误</h2>
+      <ul id="error-list" class="error-list"></ul>
+    </section>
+
+    <!-- 核对结果 -->
+    <section class="card" id="section-results" hidden>
+      <h2>核对结果</h2>
+      <div id="results-grid" class="results-grid"></div>
+      <div class="conflict-box" id="conflict-box" hidden>
+        <h3>跨组编号冲突</h3>
+        <p>以下实验单位编号同时出现在两个处理组，暂停核对。请确认这是编号复用还是配对设计。</p>
+        <ul id="conflict-list"></ul>
+      </div>
+    </section>
+
+    <!-- 公开案例：复算结果 -->
+    <section class="card" id="section-paper-stats" hidden>
+      <h2>公开案例复算</h2>
+      <div class="paper-meta" id="paper-meta"></div>
+      <div class="stats-columns">
+        <div class="stats-col stats-col-wrong">
+          <h3>逐条读数计算 · <span class="tag-wrong">错误示范</span></h3>
+          <p class="stats-note">把每组 6 条读数直接送进检验，忽略了每个实验单位内部两次读数的伪重复。</p>
+          <div class="stats-body" id="stats-body-row"></div>
+        </div>
+        <div class="stats-col stats-col-correct">
+          <h3>按实验单位计算 · <span class="tag-correct">正式结果</span></h3>
+          <p class="stats-note">先对每窝读数取算术平均，再以每组 3 个窝均值做等方差双侧两独立样本 t 检验，每窝权重相等。</p>
+          <div class="unit-mean-list" id="unit-mean-list"></div>
+          <div class="stats-body" id="stats-body-unit"></div>
+        </div>
+      </div>
+      <div class="stats-assumptions" id="stats-assumptions"></div>
+    </section>
+
+    <!-- 下载 -->
+    <section class="card" id="section-download" hidden>
+      <div class="download-row">
+        <button class="btn primary" id="btn-download" type="button" disabled>下载 replicate-audit-report.md</button>
+        <span id="download-status" class="download-status"></span>
+      </div>
+    </section>
+
+    <footer class="app-footer">
+      <p>全部数据在本地浏览器处理 · 离线可用</p>
+    </footer>
+  </main>
+
+  <script>
+/* inlined from audit.js */
+/* ================================================================
+ * audit.js · 严格 CSV 解析
+ * 核心修复：
+ *   - 物理空行 = 该行没有任何字段（curRow.length===0 且 curField===0）
+ *   - 表头前空行检测：逐行 commitRow 时记录
+ *   - 未加引号字段遇到 " → 报错
+ *   - 闭合引号后只允许 , \r \n 或 EOF
+ *   - null-prototype 对象避免 constructor 污染
+ *   - 读数保留原始字符串 valueRaw
+ * ================================================================ */
+(function (global) {
+  'use strict';
+
+  const Audit = {};
+
+  Audit.DEFAULT_CSV =
+    'group,unit_id,value\r\n' +
+    'A,A01,10\r\n' +
+    'A,A01,11\r\n' +
+    'A,A02,11\r\n' +
+    'A,A02,12\r\n' +
+    'A,A03,14\r\n' +
+    'A,A03,15\r\n' +
+    'B,B01,8\r\n' +
+    'B,B01,9\r\n' +
+    'B,B02,9\r\n' +
+    'B,B02,10\r\n' +
+    'B,B03,10\r\n' +
+    'B,B03,11';
+
+  Audit.DEFAULT_UNIT_MEANING = '独立接受处理的材料编号';
+
+  /* ================================================================
+   * 公开论文案例（Lazic, Clarke-Williams & Munafò, 2018）
+   * Analysis 1 & 4 — 分配到母鼠，每窝两只幼鼠读数
+   * 3 窝 SAL vs 3 窝 VPA，每窝 2 条读数
+   * ================================================================ */
+  Audit.PAPER_CASE = {
+    title: 'Lazic, Clarke-Williams & Munafò (2018) Analysis 1 & 4',
+    sourceUrl: 'https://pdixon.stat.iastate.edu/stat571/readings/Lazic%202018%20Replication%20code.pdf',
+    assignment: '处理分配给母鼠；每窝记录两只幼鼠的读数。按窝算，每组 3 个独立实验单位、6 条观察记录。',
+    groupLabels: { treatment: 'VPA', control: 'SAL' },
+    defaultUnitMeaning: '独立分配处理的一窝',
+    csv:
+      'group,unit_id,value\r\n' +
+      'SAL,C,6.7752\r\nSAL,C,4.9948\r\n' +
+      'SAL,D,6.5769\r\nSAL,D,8.1351\r\n' +
+      'SAL,E,5.8470\r\nSAL,E,5.9803\r\n' +
+      'VPA,H,4.5258\r\nVPA,H,5.3587\r\n' +
+      'VPA,I,5.4880\r\nVPA,I,5.3566\r\n' +
+      'VPA,J,5.6953\r\nVPA,J,5.0725',
+  };
+
+  /* ================================================================
+   * parseCSV
+   * ================================================================ */
+  Audit.parseCSV = function (raw) {
+    const result = { headers: [], rows: [], errors: [], hasHeaderBlankLines: false };
+
+    if (typeof raw !== 'string') {
+      result.errors.push({ line: 1, message: 'CSV 内容必须是字符串' });
+      return result;
+    }
+    let text = raw.replace(/^\uFEFF/, '');
+    if (text.length === 0) {
+      result.errors.push({ line: 1, message: '文件为空' });
+      return result;
+    }
+
+    const n = text.length;
+    let i = 0;
+    let physicalLine = 1;
+    let curField = '';
+    let curRow = [];
+    let rowStartLine = 1;
+
+    let state = 'start'; // start / unquoted / quoted / afterQuote
+    let preHeaderBlankSeen = false;
+
+    // 提交当前行
+    const commitRow = () => {
+      if (curRow.length === 0) {
+        // 物理空行（没有任何字段）
+        if (result.rows.length === 0) preHeaderBlankSeen = true;
+        // 物理空行不计入 rows
+      } else {
+        result.rows.push({ physicalLine: rowStartLine, fields: curRow.slice() });
+      }
+      curRow = [];
+    };
+
+    const onLineEnd = () => {
+      // 提交最后一个字段，然后提交行
+      curRow.push(curField);
+      curField = '';
+      commitRow();
+      physicalLine++;
+      rowStartLine = physicalLine;
+      state = 'start';
+    };
+
+    const onPhysicalEmptyLine = () => {
+      // 物理空行：state=start 立即遇到换行
+      // 不 push 任何字段，直接 commitRow
+      commitRow(); // curRow 仍然是 []
+      physicalLine++;
+      rowStartLine = physicalLine;
+      state = 'start';
+    };
+
+    while (i < n) {
+      const ch = text[i];
+
+      if (state === 'start') {
+        if (ch === '"') {
+          state = 'quoted';
+          i++;
+        } else if (ch === ',') {
+          curRow.push(curField); // push ''
+          curField = '';
+          i++;
+        } else if (ch === '\r') {
+          if (i + 1 < n && text[i + 1] === '\n') {
+            if (curRow.length === 0 && curField === '') {
+              onPhysicalEmptyLine();
+            } else {
+              curRow.push(curField); curField = '';
+              commitRow(); physicalLine++; rowStartLine = physicalLine; state = 'start';
+            }
+            i += 2;
+          } else {
+            if (curRow.length === 0 && curField === '') {
+              onPhysicalEmptyLine();
+            } else {
+              curRow.push(curField); curField = '';
+              commitRow(); physicalLine++; rowStartLine = physicalLine; state = 'start';
+            }
+            i++;
+          }
+        } else if (ch === '\n') {
+          if (curRow.length === 0 && curField === '') {
+            onPhysicalEmptyLine();
+          } else {
+            curRow.push(curField); curField = '';
+            commitRow(); physicalLine++; rowStartLine = physicalLine; state = 'start';
+          }
+          i++;
+        } else {
+          curField += ch;
+          state = 'unquoted';
+          i++;
+        }
+
+      } else if (state === 'unquoted') {
+        if (ch === '"') {
+          result.errors.push({
+            line: physicalLine,
+            message: '未加引号的字段里出现了双引号；请用双引号把该字段括起来（如 "A\\"01"）',
+          });
+          curField += ch;
+          i++;
+        } else if (ch === ',') {
+          curRow.push(curField); curField = '';
+          state = 'start';
+          i++;
+        } else if (ch === '\r') {
+          if (i + 1 < n && text[i + 1] === '\n') {
+            onLineEnd();
+            i += 2;
+          } else {
+            onLineEnd();
+            i++;
+          }
+        } else if (ch === '\n') {
+          onLineEnd();
+          i++;
+        } else {
+          curField += ch;
+          i++;
+        }
+
+      } else if (state === 'quoted') {
+        if (ch === '"') {
+          if (i + 1 < n && text[i + 1] === '"') {
+            curField += '"';
+            i += 2;
+          } else {
+            state = 'afterQuote';
+            i++;
+          }
+        } else if (ch === '\r') {
+          curField += ch;
+          physicalLine++;
+          if (i + 1 < n && text[i + 1] === '\n') {
+            curField += '\n';
+            i += 2;
+          } else {
+            i++;
+          }
+        } else if (ch === '\n') {
+          curField += ch;
+          physicalLine++;
+          i++;
+        } else {
+          curField += ch;
+          i++;
+        }
+
+      } else if (state === 'afterQuote') {
+        if (ch === ',') {
+          curRow.push(curField); curField = '';
+          state = 'start';
+          i++;
+        } else if (ch === '\r') {
+          if (i + 1 < n && text[i + 1] === '\n') {
+            onLineEnd();
+            i += 2;
+          } else {
+            onLineEnd();
+            i++;
+          }
+        } else if (ch === '\n') {
+          onLineEnd();
+          i++;
+        } else {
+          result.errors.push({
+            line: physicalLine,
+            message: `闭合双引号后出现非法字符“${ch}”(ASCII ${ch.charCodeAt(0)})；引号字段之后只能是逗号、换行或文件结束`,
+          });
+          curField += ch;
+          state = 'unquoted';
+          i++;
+        }
+      }
+    }
+
+    // 文件末尾收尾
+    if (state === 'quoted') {
+      result.errors.push({
+        line: physicalLine,
+        message: '文件末尾的字段未闭合双引号；请检查该引号是否配对，或跨行字段是否完整',
+      });
+    }
+
+    if (state === 'start') {
+      if (curRow.length === 0 && curField.length === 0) {
+        // 什么都没剩
+      } else {
+        curRow.push(curField); curField = '';
+        commitRow();
+      }
+    } else if (state === 'unquoted' || state === 'afterQuote') {
+      curRow.push(curField); curField = '';
+      commitRow();
+    }
+    // quoted 状态已经报错了，但也要补
+    if (state === 'quoted') {
+      curRow.push(curField); curField = '';
+      commitRow();
+    }
+
+    if (result.rows.length === 0) {
+      result.errors.push({ line: 1, message: '文件中没有任何数据行（物理空行不计入）' });
+      return result;
+    }
+
+    if (preHeaderBlankSeen) {
+      result.hasHeaderBlankLines = true;
+      result.errors.push({
+        line: 1,
+        message: '首个物理行之前（之间）存在物理空行；请确认这就是你的表头行（表头前不应有物理空行）。目前把第一个非空行当作表头。',
+      });
+    }
+
+    // 拒绝已闭合的跨行引号字段
+    // 在切出表头之前扫描完整行列表，让表头行（result.rows[0]）也被检查到
+    // 物理起点用各行的 physicalLine（含表头行）；CRLF 合并为一次物理换行
+    for (const r of result.rows) {
+      for (const f of r.fields) {
+        if (f != null && (f.indexOf('\n') >= 0 || f.indexOf('\r') >= 0)) {
+          result.errors.push({
+            line: r.physicalLine,
+            message: '字段跨行：引号已闭合但字段内包含真实换行符；请把跨行内容拆成单独行，普通带引号逗号、转义双引号和独立空白行不受影响',
+          });
+          break;
+        }
+      }
+    }
+
+    result.headers = result.rows[0].fields.map((h) => h.trim());
+    result.rows = result.rows.slice(1);
+
+    const expectedCols = result.headers.length;
+    for (const r of result.rows) {
+      if (r.fields.length !== expectedCols) {
+        result.errors.push({
+          line: r.physicalLine,
+          message: `列数与表头不一致（期望 ${expectedCols} 列，实际 ${r.fields.length} 列）；请检查是否有遗漏的逗号、未闭合的引号，或 ",,," 这样的全空字段行`,
+        });
+      }
+    }
+
+    return result;
+  };
+
+  /* ================================================================
+   * 列名自动匹配（多匹配留空）
+   * ================================================================ */
+  const GROUP_CANDIDATES = ['group', '处理组', '分组', 'group_name', 'condition'];
+  const UNIT_CANDIDATES = ['unit_id', 'unit', '实验单位编号', '实验单位', '编号', '单位编号', 'replicate', 'sample_id', 'id'];
+  const VALUE_CANDIDATES = ['value', '读数', 'measurement', 'measurement_value', 'result', 'count'];
+
+  function normalize(s) {
+    return s.trim().toLowerCase().replace(/[_\-\s]/g, '');
+  }
+
+  function findUniqueHeader(headers, candidates) {
+    const normHeaders = headers.map(normalize);
+    let firstIdx = -1;
+    let matchCount = 0;
+    for (const cand of candidates) {
+      const normCand = normalize(cand);
+      let fromIdx = 0;
+      while (fromIdx < normHeaders.length) {
+        const idx = normHeaders.indexOf(normCand, fromIdx);
+        if (idx < 0) break;
+        matchCount++;
+        if (firstIdx < 0) firstIdx = idx;
+        fromIdx = idx + 1;
+      }
+    }
+    if (matchCount === 1) return firstIdx;
+    if (matchCount > 1) return -1;
+    return -1;
+  }
+
+  Audit.autoMapColumns = function (headers) {
+    return {
+      group: findUniqueHeader(headers, GROUP_CANDIDATES),
+      unit: findUniqueHeader(headers, UNIT_CANDIDATES),
+      value: findUniqueHeader(headers, VALUE_CANDIDATES),
+    };
+  };
+
+  /* ================================================================
+   * validateRecords
+   * ================================================================ */
+  Audit.validateRecords = function (parsed, colMap) {
+    const out = { records: [], errors: [], groups: [] };
+
+    if (!parsed || !parsed.headers || parsed.headers.length === 0) {
+      out.errors.push({ line: 1, message: '无法确定表头，CSV 解析失败' });
+      return out;
+    }
+    if (
+      colMap.group < 0 || colMap.unit < 0 || colMap.value < 0 ||
+      colMap.group === colMap.unit || colMap.group === colMap.value || colMap.unit === colMap.value
+    ) {
+      out.errors.push({ line: 1, message: '处理组、实验单位编号、读数三列必须都已选择且互不相同' });
+      return out;
+    }
+
+    const groupIdx = colMap.group;
+    const unitIdx = colMap.unit;
+    const valueIdx = colMap.value;
+    const groupSet = new Set();
+
+    for (const row of parsed.rows) {
+      const line = row.physicalLine;
+      const fields = row.fields;
+      if (fields.length !== parsed.headers.length) continue;
+
+      const groupVal = (fields[groupIdx] || '').trim();
+      const unitVal = (fields[unitIdx] || '').trim();
+      const valueValRaw = (fields[valueIdx] == null ? '' : String(fields[valueIdx])).trim();
+
+      if (groupVal === '') out.errors.push({ line, message: '处理组为空，请填写处理组名称' });
+      if (unitVal === '') out.errors.push({ line, message: '实验单位编号缺失，请补上编号' });
+
+      if (valueValRaw === '') {
+        out.errors.push({ line, message: '读数为空白，不能当作 0 处理——请补填或删除该行' });
+      } else {
+        const num = Number(valueValRaw);
+        if (!Number.isFinite(num)) {
+          out.errors.push({ line, message: `读数 "${valueValRaw}" 不是有限数字，请检查拼写（支持整数、小数、科学记数法）` });
+        } else {
+          out.records.push({
+            physicalLine: line,
+            group: groupVal,
+            unitId: unitVal,
+            value: num,
+            valueRaw: valueValRaw,
+          });
+        }
+      }
+      if (groupVal !== '') groupSet.add(groupVal);
+    }
+    out.groups = Array.from(groupSet);
+    return out;
+  };
+
+  /* ================================================================
+   * 跨组冲突、计数、报告
+   * ================================================================ */
+  Audit.findCrossGroupConflicts = function (records) {
+    const byUnit = Object.create(null);
+    for (const r of records) {
+      if (!byUnit[r.unitId]) byUnit[r.unitId] = { groups: new Set(), lines: [] };
+      byUnit[r.unitId].groups.add(r.group);
+      byUnit[r.unitId].lines.push({ group: r.group, line: r.physicalLine });
+    }
+    const conflicts = [];
+    for (const unitId of Object.keys(byUnit)) {
+      const groups = Array.from(byUnit[unitId].groups);
+      if (groups.length > 1) conflicts.push({ unitId, groups, lines: byUnit[unitId].lines });
+    }
+    return conflicts;
+  };
+
+  Audit.countGroups = function (records, groups) {
+    const out = Object.create(null);
+    for (const g of groups) {
+      out[g] = {
+        group: g,
+        readingCount: 0,
+        uniqueUnitCount: 0,
+        unitDetails: Object.create(null),
+      };
+    }
+    for (const r of records) {
+      const g = r.group;
+      if (!out[g]) continue;
+      out[g].readingCount += 1;
+      if (!out[g].unitDetails[r.unitId]) {
+        out[g].unitDetails[r.unitId] = { lines: [], values: [], valueRaws: [] };
+      }
+      out[g].unitDetails[r.unitId].lines.push(r.physicalLine);
+      out[g].unitDetails[r.unitId].values.push(r.value);
+      out[g].unitDetails[r.unitId].valueRaws.push(r.valueRaw);
+    }
+    for (const g of groups) {
+      out[g].uniqueUnitCount = Object.keys(out[g].unitDetails).length;
+    }
+    return out;
+  };
+
+  function mdEscape(s) {
+    if (s == null) return '';
+    return String(s)
+      .replace(/\\/g, '\\\\')
+      .replace(/\|/g, '\\|')
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r');
+  }
+
+  Audit.buildReport = function ({ sourceFileName, unitMeaning, groupResults, annotatedN, conflicts, paperMeta, statsByUnit, unitMeans }) {
+    const lines = [];
+    lines.push('# Replicate Audit 报告', '');
+    lines.push(`- 来源文件：${sourceFileName}`);
+    lines.push(`- 生成时间：${new Date().toLocaleString('zh-CN', { hour12: false })}`);
+    lines.push(`- 实验单位含义：${unitMeaning || '（未填写）'}`);
+
+    if (paperMeta) {
+      lines.push('');
+      lines.push('## 公开论文案例来源', '');
+      lines.push(`- 文献：${paperMeta.title}`);
+      lines.push(`- URL：${paperMeta.sourceUrl}`);
+      lines.push(`- 处理分配：${paperMeta.assignment}`);
+    }
+    lines.push('');
+
+    if (conflicts && conflicts.length > 0) {
+      lines.push('## ⚠ 跨组编号冲突（暂停核对）', '');
+      for (const c of conflicts) {
+        lines.push(`- 编号 \`${c.unitId}\` 同时出现在：${c.groups.map((g) => '`' + g + '`').join(', ')}`);
+        const grouped = Object.create(null);
+        for (const l of c.lines) {
+          if (!grouped[l.group]) grouped[l.group] = [];
+          grouped[l.group].push(l.line);
+        }
+        for (const g of Object.keys(grouped)) {
+          lines.push(`  - 组 \`${g}\` 涉及行：${grouped[g].sort((a, b) => a - b).join(', ')}`);
+        }
+      }
+      lines.push('');
+    }
+
+    lines.push('## 各组核对结果', '');
+
+    for (const g of Object.keys(groupResults)) {
+      const r = groupResults[g];
+      const nInput = (annotatedN && annotatedN[g] ? annotatedN[g] : '').trim();
+      const nNum = Number(nInput);
+      let nStatusText = '（未填写图注 n）';
+      if (nInput !== '' && Number.isFinite(nNum) && Number.isInteger(nNum) && nNum > 0) {
+        nStatusText = nNum === r.uniqueUnitCount ? '✅ 一致' : '❌ 需核对';
+      } else if (nInput !== '') {
+        nStatusText = '⚠ 非法输入（需正整数）';
+      }
+
+      lines.push(`### 处理组：${g}`, '');
+      lines.push(`- 原始读数条数：${r.readingCount}`);
+      lines.push(`- 按编号计得的实验单位数：${r.uniqueUnitCount}`);
+      lines.push(`- 图注填报 n：${nInput || '（未填写）'}  →  ${nStatusText}`, '');
+      lines.push('| 实验单位编号 | 源文件行号 | 原始读数 |');
+      lines.push('| --- | --- | --- |');
+      for (const u of Object.keys(r.unitDetails).sort()) {
+        const d = r.unitDetails[u];
+        const pairs = d.lines.map((ln, i) => ({ line: ln, raw: d.valueRaws[i] }))
+          .sort((a, b) => a.line - b.line);
+        lines.push(
+          `| ${mdEscape(u)} | ${mdEscape(pairs.map((x) => x.line).join(', '))} | ${mdEscape(pairs.map((x) => x.raw).join(', '))} |`
+        );
+      }
+      lines.push('');
+    }
+
+    // ===== 公开案例附加：各实验单位均值 + 正式复算结果 =====
+    if (unitMeans && statsByUnit) {
+      lines.push('## 各实验单位的均值（先按单位聚合再检验）', '');
+      for (const g of Object.keys(unitMeans)) {
+        lines.push(`### 处理组：${g}`, '');
+        lines.push('| 单位编号 | 源文件行号 | 原始读数 | 单位均值 |');
+        lines.push('| --- | --- | --- | --- |');
+        for (const u of unitMeans[g]) {
+          const pairs = u.lines.map((ln, i) => ({ line: ln, raw: u.values[i] }))
+            .sort((a, b) => a.line - b.line);
+          lines.push(
+            `| ${mdEscape(u.unitId)} | ${mdEscape(pairs.map(x=>x.line).join(', '))} | ${mdEscape(pairs.map(x=>x.raw.toFixed(4)).join(', '))} | ${u.mean.toFixed(5)} |`
+          );
+        }
+        lines.push('');
+      }
+
+      lines.push('## 正式复算结果（按实验单位，等方差双侧两独立样本 t 检验）', '');
+      lines.push('- 口径：先对每窝的两条读数取算术平均，再以每组 3 个窝均值做检验');
+      lines.push('- 原假设：两组均值相等（H₀：μ_VPA - μ_SAL = 0）');
+      lines.push('- 均值差方向：VPA 均值减 SAL 均值');
+      lines.push('- 方法：等方差、双侧、非配对 t 检验；合并方差；Student t 分布');
+      lines.push('- 假设：独立性、近似正态、等方差；当区间包含 0 时表示不能拒绝 H₀');
+      lines.push('');
+      if (statsByUnit.ok) {
+        const f = (x) => (Number(x.toFixed(5))).toString();
+        const fmtP = (p) => {
+          const S = (typeof window !== 'undefined' && window.Statistics) ||
+                     (typeof Statistics !== 'undefined' ? Statistics : null);
+          if (S && typeof S.formatPValue === 'function') return S.formatPValue(p);
+          // 回退：无 Statistics 时用普通精度（旧逻辑）
+          return (Number(p.toFixed(6))).toString();
+        };
+        lines.push(`| 指标 | 数值 |`);
+        lines.push(`| --- | --- |`);
+        lines.push(`| 每组 n | ${statsByUnit.n1} / ${statsByUnit.n2} |`);
+        lines.push(`| 自由度 | ${statsByUnit.df} |`);
+        lines.push(`| 均值差（VPA − SAL） | ${f(statsByUnit.meanDiff)} |`);
+        lines.push(`| t 值 | ${f(statsByUnit.t)} |`);
+        lines.push(`| 双侧 p 值 | ${fmtP(statsByUnit.pTwoSided)} |`);
+        lines.push(`| 95% CI | [${f(statsByUnit.ci95[0])}, ${f(statsByUnit.ci95[1])}] |`);
+        lines.push('');
+        if (statsByUnit.ci95[0] <= 0 && 0 <= statsByUnit.ci95[1]) {
+          lines.push('> **解释**：95% 置信区间包含 0，在 α = 0.05 下不能拒绝原假设；这不能"证明没有差异"，只说明当前样本量下未检测到显著差异。', '');
+        } else {
+          lines.push('> **解释**：95% 置信区间不包含 0，在 α = 0.05 下拒绝原假设。', '');
+        }
+      } else {
+        lines.push(`⚠ 统计计算未完成：${statsByUnit.reason || '未知原因'}`, '');
+      }
+    }
+
+    lines.push('---');
+    lines.push('Replicate Audit · 本地离线生成');
+    return lines.join('\n');
+  };
+
+  global.Audit = Audit;
+})(window);
+
+</script>
+  <script>
+/* inlined from statistics.js */
+/* ================================================================
+ * statistics.js — 实验单位聚合 + 等方差双侧两独立样本 t 检验
+ * 离线可用，零依赖。与 audit.js / app.js 同域加载。
+ *
+ * 暴露：window.Statistics
+ *   .aggregateByUnit(groupResults)
+ *   .equalVarTTest(x1, x2)
+ *   .formatNum(x, digits)
+ * ================================================================ */
+
+(function (global) {
+  'use strict';
+
+  /* ---------- lnGamma (Lanczos) ---------- */
+  function lnGamma(z) {
+    if (z <= 0) return Infinity;
+    const g = 7;
+    const c = [
+      0.99999999999980993,
+      676.5203681218851,
+      -1259.1392167224028,
+      771.32342877765313,
+      -176.61502916214059,
+      12.507343278686905,
+      -0.13857109526572012,
+      9.9843695780195716e-6,
+      1.5056327351493116e-7,
+    ];
+    if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lnGamma(1 - z);
+    z -= 1;
+    let x = c[0];
+    for (let i = 1; i < c.length; i++) x += c[i] / (z + i);
+    const t = z + g + 0.5;
+    return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+  }
+
+  /* ---------- 正则化不完全 Beta 函数 I_x(a, b) ----------
+   * 采用 Numerical Recipes 3rd ed §6.4 的稳定连分数实现。
+   * 对称分支：x > (a+1)/(a+b+2) 时返回 1 - I_{1-x}(b, a)。
+   */
+  function betai(x, a, b) {
+    if (!(a > 0 && b > 0)) return NaN;
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const bt = Math.exp(lnGamma(a + b) - lnGamma(a) - lnGamma(b)
+      + a * Math.log(x) + b * Math.log(1 - x));
+    if (x < (a + 1) / (a + b + 2)) {
+      return bt * betacf(x, a, b) / a;
+    } else {
+      return 1 - bt * betacf(1 - x, b, a) / b;
+    }
+  }
+
+  // Numerical Recipes §6.4 / DLMF 63.17.2 连分数
+  function betacf(x, a, b) {
+    const maxIter = 200;
+    const eps = 3e-16;
+    const fpmin = 1e-300;
+    let qab = a + b;
+    let qap = a + 1;
+    let qam = a - 1;
+    let c = 1;
+    let d = 1 - qab * x / qap;
+    if (Math.abs(d) < fpmin) d = fpmin;
+    d = 1 / d;
+    let h = d;
+    for (let m = 1; m <= maxIter; m++) {
+      const m2 = 2 * m;
+      // 偶数步
+      let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+      d = 1 + aa * d;
+      if (Math.abs(d) < fpmin) d = fpmin;
+      c = 1 + aa / c;
+      if (Math.abs(c) < fpmin) c = fpmin;
+      d = 1 / d;
+      h *= d * c;
+      // 奇数步
+      aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+      d = 1 + aa * d;
+      if (Math.abs(d) < fpmin) d = fpmin;
+      c = 1 + aa / c;
+      if (Math.abs(c) < fpmin) c = fpmin;
+      d = 1 / d;
+      const del = d * c;
+      h *= del;
+      if (Math.abs(del - 1) < eps) break;
+    }
+    return h;
+  }
+
+  /* ---------- t 分布 CDF / 分位数 ----------
+   * F(t; df) = 0.5 * (1 + sign(t) * I_{df/(df+t^2)}(df/2, 1/2))
+   * 当 t < 0 时用对称性。
+   */
+  function tCdf(t, df) {
+    if (df <= 0 || !Number.isFinite(df)) return NaN;
+    if (!Number.isFinite(t)) return NaN;
+    if (t === 0) return 0.5;
+    const a = df / 2;
+    const b = 0.5;
+    const x = df / (df + t * t);
+    // P(T > |t|) = 0.5 * I_x(df/2, 1/2)
+    // 所以 t > 0 时 F(t) = 1 - P(T > t) = 1 - 0.5 * I
+    //       t < 0 时 F(t) = P(T <= t) = P(T > |t|) = 0.5 * I
+    const I = betai(x, a, b);
+    if (t > 0) return 1 - 0.5 * I;
+    return 0.5 * I;
+  }
+
+  // 二分法找分位数（CDF 单调）
+  function tQuantile(p, df) {
+    if (df <= 0 || !Number.isFinite(df)) return NaN;
+    if (p <= 0) return -Infinity;
+    if (p >= 1) return Infinity;
+
+    const isLeft = p < 0.5;
+    const target = isLeft ? 1 - p : p; // 映射到右侧尾部
+
+    // 找区间 [lo, hi]
+    let lo = 0, hi = 1;
+    let hiVal = tCdf(hi, df);
+    while (hiVal < target && hi < 1e10) {
+      lo = hi;
+      hi *= 2;
+      hiVal = tCdf(hi, df);
+    }
+    // 二分
+    let mid = 0;
+    for (let i = 0; i < 160; i++) {
+      mid = (lo + hi) * 0.5;
+      const v = tCdf(mid, df);
+      if (Math.abs(v - target) < 1e-15 * Math.max(target, 1 - target)) break;
+      if (v < target) lo = mid;
+      else hi = mid;
+    }
+    const tVal = (lo + hi) * 0.5;
+    return isLeft ? -tVal : tVal;
+  }
+
+  /* ---------- 等方差双侧两独立样本 t 检验 ---------- */
+
+  function mean(arr) { let s = 0; for (const v of arr) s += v; return s / arr.length; }
+  function sampleVar(arr, m) {
+    if (arr.length < 2) return NaN;
+    let s = 0; for (const v of arr) { const d = v - m; s += d * d; }
+    return s / (arr.length - 1);
+  }
+
+  function equalVarTTest(x1, x2) {
+    const out = { ok: false };
+    if (!Array.isArray(x1) || !Array.isArray(x2)) { out.reason = '两组输入必须是数组'; return out; }
+
+    // 检查每个输入都是有限数字——不静默删值，避免样本量被暗中改变
+    const checkFinite = (arr) => {
+      for (const v of arr) {
+        if (typeof v !== 'number' || !Number.isFinite(v)) {
+          return false;
+        }
+      }
+      return true;
+    };
+    if (!checkFinite(x1) || !checkFinite(x2)) {
+      out.reason = '输入数组中包含非数值或非有限值（NaN、Infinity、null 等）';
+      return out;
+    }
+
+    const n1 = x1.length, n2 = x2.length;
+    if (n1 < 2 || n2 < 2) { out.reason = `每组至少需要 2 个有效读数（当前 n₁=${n1}, n₂=${n2}）`; return out; }
+
+    const m1 = mean(x1), m2 = mean(x2);
+    const v1 = sampleVar(x1, m1), v2 = sampleVar(x2, m2);
+    if (!Number.isFinite(v1) || !Number.isFinite(v2)) { out.reason = '无法计算组内方差'; return out; }
+    if (v1 === 0 && v2 === 0) { out.reason = '两组都没有组内变异，无法计算 t 检验'; return out; }
+
+    const df = n1 + n2 - 2;
+    const pooledVar = ((n1 - 1) * v1 + (n2 - 1) * v2) / df;
+    const se = Math.sqrt(pooledVar * (1 / n1 + 1 / n2));
+    if (se === 0) { out.reason = '标准误为零，t 无定义'; return out; }
+
+    const meanDiff = m1 - m2;
+    const t = meanDiff / se;
+    // 直接用正则化不完全 Beta 计算双侧尾概率
+    // p = 2·P(T > |t|) = I_{df/(df+t²)}(df/2, 1/2)   （这是双侧公式）
+    const x = df / (df + t * t);
+    const a = df / 2;
+    const b = 0.5;
+    let pTwoSided = betai(x, a, b);
+    // 对称 + 边界保护
+    pTwoSided = Math.min(1, Math.max(0, pTwoSided));
+
+    const tcrit975 = tQuantile(0.975, df);
+    const half = tcrit975 * se;
+    const ci95 = [meanDiff - half, meanDiff + half];
+
+    if (!Number.isFinite(pTwoSided) || !Number.isFinite(tcrit975)) { out.reason = '数值计算失败'; return out; }
+
+    return { ok: true, meanDiff, n1, n2, df, t, pTwoSided, ci95 };
+  }
+
+  /* ---------- 按实验单位聚合 ---------- */
+
+  function aggregateByUnit(groupResults) {
+    const out = Object.create(null);
+    for (const g of Object.keys(groupResults)) {
+      const res = [];
+      const units = groupResults[g].unitDetails;
+      for (const u of Object.keys(units).sort()) {
+        const d = units[u];
+        let s = 0; for (const v of d.values) s += v;
+        res.push({ unitId: u, mean: s / d.values.length, lines: d.lines.slice(), values: d.values.slice() });
+      }
+      out[g] = res;
+    }
+    return out;
+  }
+
+  /* ---------- 格式化 ---------- */
+
+  function formatNum(x, digits) {
+    if (!Number.isFinite(x)) return String(x);
+    if (typeof digits !== 'number' || digits < 0) digits = 6;
+    return Number(x.toFixed(digits)).toString();
+  }
+
+  /**
+   * p 值格式化 —— 页面渲染和 Markdown 报告共用
+   *   - 非有限值 → 原样字符串
+   *   - 0 < p < 1e-6 → 科学计数法，保留 6 位有效数字
+   *   - p ≥ 1e-6 → 与 formatNum(x, 6) 一致（去掉末尾多余零）
+   *   - p = 0 或 p = 1 → 直接显示 "0" / "1"
+   */
+  function formatPValue(p) {
+    if (!Number.isFinite(p)) return String(p);
+    if (p <= 0) return '0';
+    if (p >= 1) return '1';
+    if (p < 1e-6) {
+      // 6 位有效数字的科学计数法，去掉小数点后尾随零
+      const s = p.toPrecision(6).replace(/\.?0+e/, 'e');
+      return s;
+    }
+    return formatNum(p, 6);
+  }
+
+  global.Statistics = {
+    equalVarTTest, aggregateByUnit, formatNum, formatPValue,
+    _betaI: betai, _tCdf: tCdf, _tQuantile: tQuantile, _lnGamma: lnGamma,
+  };
+})(window);
+
+</script>
+  <script>
+/* inlined from app.js */
+/* ================================================================
+ * app.js · 页面状态、交互和文件读写
+ * 依赖 window.Audit（audit.js）
+ * 核心：
+ *   - 统一核对条件解析/映射/校验无错 + 恰好两组 + 无跨组冲突
+ *   - 异步竞态 token 防文件读取覆盖
+ *   - 导入新文件清空 n 和实验单位含义（非恢复样例）
+ *   - 状态 DOM 节点用 data-group-index 而非组名做引用
+ *   - state.annotatedN / groupResults 用 Object.create(null)
+ *   - 下载前二次检查同一套条件
+ * ================================================================ */
+(function () {
+  'use strict';
+
+  const Audit = window.Audit;
+  if (!Audit) {
+    console.error('audit.js 未正确加载');
+    return;
+  }
+
+  /* ---------- 全局状态 ---------- */
+  const state = {
+    sourceFileName: '自制样例',
+    parsed: null,
+    colMap: { group: -1, unit: -1, value: -1 },
+    unitMeaning: '',
+    annotatedN: Object.create(null),
+    groupResults: Object.create(null),
+    conflicts: [],
+    errors: [],
+    hasValidData: false,
+    groupKeys: [],
+    loadSeq: 0,
+    // 公开案例状态
+    isPaperCase: false,
+    paperMeta: null,
+    statsByRow: null,
+    statsByUnit: null,
+    unitMeans: Object.create(null),
+  };
+
+  /* ---------- DOM ---------- */
+  const $ = (id) => document.getElementById(id);
+  const fileInput = $('file-input');
+  const btnResetSample = $('btn-reset-sample');
+  const filenameDisplay = $('filename-display');
+  const sectionPreviewMapping = $('section-preview-mapping');
+  const previewTable = $('preview-table');
+  const mapGroupSel = $('map-group');
+  const mapUnitSel = $('map-unit');
+  const mapValueSel = $('map-value');
+  const mappingError = $('mapping-error');
+  const unitMeaningInput = $('unit-meaning');
+  const sectionErrors = $('section-errors');
+  const errorList = $('error-list');
+  const sectionResults = $('section-results');
+  const resultsGrid = $('results-grid');
+  const conflictBox = $('conflict-box');
+  const conflictList = $('conflict-list');
+  const sectionDownload = $('section-download');
+  const btnDownload = $('btn-download');
+  const downloadStatus = $('download-status');
+  const btnLoadPaper = $('btn-load-paper');
+  const sectionPaperStats = $('section-paper-stats');
+  const paperMeta = $('paper-meta');
+  const statsBodyRow = $('stats-body-row');
+  const unitMeanList = $('unit-mean-list');
+  const statsBodyUnit = $('stats-body-unit');
+  const statsAssumptions = $('stats-assumptions');
+
+  /* ================================================================
+   * loadCSV —— 统一入口，重置所有状态
+   * opts.seq 调用方已预占坑的 seq；不传则自增（每次导入/恢复只增一次）
+   * 非 forceDefaults 时清空 meaning 和 n
+   * ================================================================ */
+  function loadCSV(rawText, fileName, opts) {
+    const options = opts || {};
+    const mySeq = options.seq != null ? options.seq : ++state.loadSeq;
+
+    // 先锁列映射和实验单位输入（解析完成后统一解锁）
+    mapGroupSel.disabled = true;
+    mapUnitSel.disabled = true;
+    mapValueSel.disabled = true;
+    unitMeaningInput.disabled = true;
+
+    // 立刻清空旧结果
+    state.sourceFileName = fileName;
+    state.unitMeaning = options.unitMeaning || (options.forceDefaults ? Audit.DEFAULT_UNIT_MEANING : '');
+    state.annotatedN = Object.create(null);
+    state.groupResults = Object.create(null);
+    state.conflicts = [];
+    state.errors = [];
+    state.hasValidData = false;
+    state.groupKeys = [];
+    // 公开案例状态每次清空，opts.isPaperCase 在解析后再根据解析结果切换
+    state.isPaperCase = false;
+    state.paperMeta = null;
+    state.statsByRow = null;
+    state.statsByUnit = null;
+    state.unitMeans = Object.create(null);
+
+    // 立即停用下载 + 隐藏结果 + 清空下载状态
+    btnDownload.disabled = true;
+    downloadStatus.textContent = '';
+    hideResults();
+    hidePaperStats();
+    renderErrors();
+
+    unitMeaningInput.value = state.unitMeaning;
+
+    // 解析
+    const parsed = Audit.parseCSV(rawText);
+    if (mySeq !== state.loadSeq) return;
+    state.parsed = parsed;
+    state.errors = parsed.errors.slice();
+
+    // 预览表格
+    renderPreview(parsed);
+    renderColumnSelects(parsed.headers);
+
+    // 自动匹配
+    state.colMap = Audit.autoMapColumns(parsed.headers);
+    syncSelectsFromMap();
+
+    // 解析完成，解锁列映射和实验单位输入
+    mapGroupSel.disabled = false;
+    mapUnitSel.disabled = false;
+    mapValueSel.disabled = false;
+    unitMeaningInput.disabled = false;
+
+    revalidateAndCount();
+
+    // 如果是恢复样例 / 公开案例，回填默认 n
+    if (options.forceDefaults || options.isPaperCase) {
+      // 提前设置 isPaperCase，让 renderResults 里的 "演示填法" 提示能正确渲染
+      if (options.isPaperCase && state.hasValidData && state.groupKeys.length === 2) {
+        state.isPaperCase = true;
+        const paper = Audit.PAPER_CASE;
+        state.paperMeta = {
+          title: paper.title,
+          sourceUrl: paper.sourceUrl,
+          assignment: paper.assignment,
+        };
+      }
+      for (const g of Object.keys(state.groupResults)) {
+        state.annotatedN[g] = '6';
+      }
+      renderResults();
+      updateDownloadButton();
+    }
+
+    // 公开案例：计算并渲染两种口径的统计结果 + 锁定列映射/单位含义
+    if (options.isPaperCase && state.hasValidData && state.groupKeys.length === 2) {
+      computeAndRenderPaperStats();
+      mapGroupSel.disabled = true;
+      mapUnitSel.disabled = true;
+      mapValueSel.disabled = true;
+      unitMeaningInput.disabled = true;
+    } else {
+      hidePaperStats();
+    }
+  }
+
+  /* ---------- 预览 ---------- */
+  function renderPreview(parsed) {
+    const headers = parsed.headers;
+    const rows = parsed.rows.slice(0, 5);
+
+    let html = '<thead><tr>';
+    html += '<th class="filename" style="color:#57606a">源行号</th>';
+    headers.forEach((h, i) => {
+      html += `<th>${escapeHtml(h)} <span class="filename" style="font-size:11px;color:#8c959f">（列${i + 1}）</span></th>`;
+    });
+    html += '</tr></thead><tbody>';
+
+    if (rows.length === 0) {
+      html +=
+        '<tr><td colspan="' +
+        (headers.length + 1) +
+        '" style="text-align:center;color:#8c959f">无数据行</td></tr>';
+    } else {
+      for (const r of rows) {
+        html += `<tr><td class="filename" style="color:#8c959f">L${r.physicalLine}</td>`;
+        for (let j = 0; j < headers.length; j++) {
+          html += `<td>${escapeHtml(r.fields[j] == null ? '' : String(r.fields[j]))}</td>`;
+        }
+        html += '</tr>';
+      }
+    }
+    html += '</tbody>';
+    previewTable.innerHTML = html;
+    sectionPreviewMapping.hidden = false;
+  }
+
+  /* ---------- 列映射 ---------- */
+  function renderColumnSelects(headers) {
+    const build = function () {
+      let opt = '<option value="-1">— 未选择 —</option>';
+      headers.forEach((h, i) => {
+        opt += `<option value="${i}">${escapeHtml(h)}</option>`;
+      });
+      return opt;
+    };
+    mapGroupSel.innerHTML = build();
+    mapUnitSel.innerHTML = build();
+    mapValueSel.innerHTML = build();
+  }
+
+  function syncSelectsFromMap() {
+    mapGroupSel.value = String(state.colMap.group);
+    mapUnitSel.value = String(state.colMap.unit);
+    mapValueSel.value = String(state.colMap.value);
+  }
+
+  function readColMapFromSelects() {
+    state.colMap = {
+      group: Number(mapGroupSel.value),
+      unit: Number(mapUnitSel.value),
+      value: Number(mapValueSel.value),
+    };
+  }
+
+  /* ================================================================
+   * 核心校验：解析 + 映射 + 数据 + 恰好两组 + 无冲突
+   * ================================================================ */
+  function revalidateAndCount() {
+    // 读取中（parsed=null）、解析失败、或列映射 / 实验单位输入被锁
+    // → 拒绝重新核对，阻止拿旧数据在读取失败时偷偷出结果
+    if (!state.parsed || state.parsed === null) return;
+    if (mapGroupSel.disabled) return;
+
+    readColMapFromSelects();
+
+    // 映射错误
+    const { group, unit, value } = state.colMap;
+    const mappingErrorList = [];
+    if (group < 0 || unit < 0 || value < 0) {
+      mappingErrorList.push('请为处理组、实验单位编号、读数都选择一列');
+    }
+    if (group >= 0 && unit >= 0 && group === unit) mappingErrorList.push('处理组和实验单位编号不能映射到同一列');
+    if (unit >= 0 && value >= 0 && unit === value) mappingErrorList.push('实验单位编号和读数不能映射到同一列');
+    if (group >= 0 && value >= 0 && group === value) mappingErrorList.push('处理组和读数不能映射到同一列');
+
+    mappingError.hidden = mappingErrorList.length === 0;
+    mappingError.textContent = mappingErrorList.join('；');
+
+    const parsed = state.parsed;
+    if (!parsed || !parsed.headers || parsed.headers.length === 0) {
+      state.errors = [{ line: 1, message: 'CSV 解析失败，无法得到表头' }];
+      state.hasValidData = false;
+      state.groupResults = Object.create(null);
+      state.groupKeys = [];
+      renderErrors();
+      hideResults();
+      btnDownload.disabled = true;
+      return;
+    }
+
+    // 合并所有错误
+    const allErrors = parsed.errors.slice();
+    for (const m of mappingErrorList) allErrors.push({ line: 1, message: m });
+
+    let validateOut = { records: [], errors: [], groups: [] };
+    if (mappingErrorList.length === 0) {
+      validateOut = Audit.validateRecords(parsed, state.colMap);
+      for (const e of validateOut.errors) allErrors.push(e);
+    }
+
+    // 恰好两组检查（只有解析/映射/校验都干净才检查组数）
+    let groupCountError = null;
+    if (
+      mappingErrorList.length === 0 &&
+      parsed.errors.length === 0 &&
+      validateOut.errors.length === 0
+    ) {
+      if (validateOut.groups.length === 0) {
+        groupCountError = { line: 1, message: '没有有效的处理组，无法进行核对' };
+      } else if (validateOut.groups.length !== 2) {
+        groupCountError = {
+          line: 1,
+          message: `当前文件识别到 ${validateOut.groups.length} 个处理组：${validateOut.groups.map(g => '“' + g + '”').join('、')}。本轮只支持恰好两个处理组，请调整数据后重试（只保留一组或新增第三组都会触发此提示）。`,
+        };
+      }
+    }
+    if (groupCountError) allErrors.push(groupCountError);
+
+    state.errors = allErrors;
+    renderErrors();
+
+    // 统一守卫：只要 allErrors 非空就不计数、不生成正式结论
+    // 包括解析错误、映射错误、校验错误、组数不对、无可用记录等
+    if (
+      allErrors.length > 0 ||
+      parsed.errors.length > 0 ||
+      mappingErrorList.length > 0 ||
+      validateOut.errors.length > 0 ||
+      groupCountError ||
+      validateOut.records.length === 0
+    ) {
+      state.hasValidData = false;
+      state.groupResults = Object.create(null);
+      state.groupKeys = [];
+      state.conflicts = [];
+      hideResults();
+      btnDownload.disabled = true;
+      return;
+    }
+
+    // 跨组冲突
+    const conflicts = Audit.findCrossGroupConflicts(validateOut.records);
+    state.conflicts = conflicts;
+
+    if (conflicts.length > 0) {
+      // 冲突暂停核对
+      state.hasValidData = false;
+      state.groupResults = Object.create(null);
+      state.groupKeys = [];
+      // 显示冲突面板
+      hideResults();
+      renderConflictOnly();
+      btnDownload.disabled = true;
+      return;
+    }
+
+    // 计数
+    state.groupResults = Audit.countGroups(validateOut.records, validateOut.groups);
+    state.groupKeys = Object.keys(state.groupResults); // 保存当前顺序
+
+    // 补齐 annotatedN（新组加入 → 清空；旧组保留）
+    const newAnnotatedN = Object.create(null);
+    for (const g of state.groupKeys) {
+      newAnnotatedN[g] = g in state.annotatedN ? state.annotatedN[g] : '';
+    }
+    state.annotatedN = newAnnotatedN;
+
+    state.hasValidData = true;
+    renderResults();
+    updateDownloadButton();
+  }
+
+  /* ---------- 错误 ---------- */
+  function renderErrors() {
+    if (!state.errors || state.errors.length === 0) {
+      sectionErrors.hidden = true;
+      errorList.innerHTML = '';
+      return;
+    }
+    errorList.innerHTML = '';
+    for (const e of state.errors) {
+      const li = document.createElement('li');
+      li.textContent = `第 ${e.line} 行：${e.message}`;
+      errorList.appendChild(li);
+    }
+    sectionErrors.hidden = false;
+  }
+
+  /* ---------- 只显示冲突面板 ---------- */
+  function renderConflictOnly() {
+    // 隐藏结果卡片的主区，但单独显示冲突信息
+    sectionResults.hidden = false;
+    sectionDownload.hidden = false;
+    resultsGrid.innerHTML = '';
+    renderConflictPanel();
+  }
+
+  function renderConflictPanel() {
+    if (!state.conflicts || state.conflicts.length === 0) {
+      conflictBox.hidden = true;
+      conflictList.innerHTML = '';
+      return;
+    }
+    conflictBox.hidden = false;
+    conflictList.innerHTML = '';
+    for (const c of state.conflicts) {
+      const li = document.createElement('li');
+      const grouped = Object.create(null);
+      for (const l of c.lines) {
+        if (!grouped[l.group]) grouped[l.group] = [];
+        grouped[l.group].push(l.line);
+      }
+      const parts = Object.keys(grouped).map(
+        (g) => `组 ${g} 第 ${grouped[g].sort((a, b) => a - b).join(', ')} 行`
+      );
+      li.textContent = `编号 ${c.unitId} 出现在 ${c.groups.join('、')}；${parts.join('；')}`;
+      conflictList.appendChild(li);
+    }
+  }
+
+  function hideResults() {
+    sectionResults.hidden = true;
+    sectionDownload.hidden = true;
+    resultsGrid.innerHTML = '';
+    conflictList.innerHTML = '';
+    conflictBox.hidden = true;
+  }
+
+  /* ---------- 公开案例统计 ---------- */
+  function hidePaperStats() {
+    sectionPaperStats.hidden = true;
+    paperMeta.innerHTML = '';
+    statsBodyRow.innerHTML = '';
+    statsBodyUnit.innerHTML = '';
+    unitMeanList.innerHTML = '';
+    statsAssumptions.innerHTML = '';
+  }
+
+  function computeAndRenderPaperStats() {
+    const paper = Audit.PAPER_CASE;
+    const gTreat = paper.groupLabels.treatment; // VPA
+    const gCtrl = paper.groupLabels.control;    // SAL
+    const SR = window.Statistics;
+    if (!SR) { console.error('statistics.js 未加载'); return; }
+
+    // 1. 聚合
+    const agg = SR.aggregateByUnit(state.groupResults);
+    state.unitMeans = agg;
+
+    // 2. 按原始读数直接送 t 检验（错误示范）
+    const allTreat = state.groupResults[gTreat].unitDetails;
+    const allCtrl = state.groupResults[gCtrl].unitDetails;
+    const rowsTreat = []; for (const u of Object.keys(allTreat)) rowsTreat.push(...allTreat[u].values);
+    const rowsCtrl = [];  for (const u of Object.keys(allCtrl))  rowsCtrl.push(...allCtrl[u].values);
+    // meanDiff = VPA − SAL（与按窝口径保持一致）
+    state.statsByRow = SR.equalVarTTest(rowsTreat, rowsCtrl);
+
+    // 3. 按单位均值检验（正式）
+    const meansTreat = agg[gTreat].map(x => x.mean);
+    const meansCtrl  = agg[gCtrl].map(x => x.mean);
+    state.statsByUnit = SR.equalVarTTest(meansTreat, meansCtrl);
+
+    renderPaperStats();
+    sectionPaperStats.hidden = false;
+  }
+
+  function renderPaperStats() {
+    // ---- 元信息 ----
+    const m = state.paperMeta;
+    paperMeta.innerHTML =
+      `<div class="meta-row"><strong>文献：</strong>${m.title}</div>` +
+      `<div class="meta-row"><strong>原文：</strong><a href="${m.sourceUrl}" target="_blank" rel="noopener">查看原始数据与分析</a></div>` +
+      `<div class="meta-row"><strong>处理分配：</strong>${m.assignment}</div>`;
+
+    // ---- 逐条读数（错误示范）----
+    renderStatsBody(statsBodyRow, state.statsByRow, '每条读数', '每条读数');
+
+    // ---- 各实验单位均值表 ----
+    const groups = Object.keys(state.unitMeans);
+    let umh = '';
+    for (const g of groups) {
+      umh += `<div class="unit-mean-group"><h4>处理组：${g}</h4>`;
+      umh += `<table><thead><tr><th>单位</th><th>源行号</th><th>读数</th><th class="num">均值</th></tr></thead><tbody>`;
+      for (const u of state.unitMeans[g]) {
+        const pairs = u.lines.map((ln, i) => ({ line: ln, v: u.values[i] }))
+          .sort((a, b) => a.line - b.line);
+        umh += `<tr><td>${u.unitId}</td>` +
+          `<td>${pairs.map(x => x.line).join(', ')}</td>` +
+          `<td>${pairs.map(x => x.v.toFixed(4)).join(', ')}</td>` +
+          `<td class="num">${u.mean.toFixed(5)}</td></tr>`;
+      }
+      umh += `</tbody></table></div>`;
+    }
+    unitMeanList.innerHTML = umh;
+
+    // ---- 按单位正式结果 ----
+    renderStatsBody(statsBodyUnit, state.statsByUnit, '每窝均值', '每窝均值');
+
+    // ---- 假设说明 ----
+    const isByUnit = state.statsByUnit && state.statsByUnit.ok;
+    const containsZero = isByUnit &&
+      state.statsByUnit.ci95[0] <= 0 && 0 <= state.statsByUnit.ci95[1];
+    let html = '<h4>方法与假设</h4><ul>';
+    html += '<li><strong>方法：</strong>等方差（合并方差）、双侧、非配对 Student t 检验。均值差方向：VPA − SAL。</li>';
+    html += '<li><strong>独立性：</strong>每窝是独立实验单位；逐条读数口径违反这一假设，导致伪重复、p 值偏小。</li>';
+    html += '<li><strong>近似正态：</strong>每组内的读数或单位均值近似正态分布（本案例样本量小，假设较脆弱）。</li>';
+    html += '<li><strong>等方差：</strong>两组的总体方差相等（合并方差估计）。</li>';
+    if (isByUnit) {
+      if (containsZero) {
+        html += '<li><strong>结果解释：</strong>按窝计算的 95% 置信区间包含 0，在 α = 0.05 下不能拒绝原假设。这不能"证明没有差异"，只说明当前样本量下未检测到显著差异。</li>';
+      } else {
+        html += '<li><strong>结果解释：</strong>95% 置信区间不包含 0，在 α = 0.05 下拒绝原假设。</li>';
+      }
+    }
+    html += '</ul>';
+    statsAssumptions.innerHTML = html;
+  }
+
+  function renderStatsBody(target, stats, nLabelA, nLabelB) {
+    if (!stats) { target.innerHTML = ''; return; }
+    const SR = window.Statistics;
+    if (!stats.ok) {
+      target.innerHTML = `<div class="stats-error">⚠ ${stats.reason || '计算未完成'}</div>`;
+      return;
+    }
+    const fmt = (x) => SR.formatNum(x, 6);
+    const fmt5 = (x) => SR.formatNum(x, 5);
+    const ciContains = stats.ci95[0] <= 0 && 0 <= stats.ci95[1];
+    let html = '';
+    html += kv('每组 n', `${stats.n1} / ${stats.n2}`);
+    html += kv('自由度 (df)', String(stats.df));
+    html += kv('均值差（VPA − SAL）', fmt5(stats.meanDiff));
+    html += kv('t 值', fmt5(stats.t));
+    html += kv('双侧 p 值', SR.formatPValue(stats.pTwoSided));
+    html += `<div class="kv ci"><span class="k">95% CI</span><span class="v">[${fmt5(stats.ci95[0])}, ${fmt5(stats.ci95[1])}]</span></div>`;
+    html += `<div class="kv"><span class="k">区间包含 0？</span><span class="v ${ciContains ? 'sig-no' : 'sig-yes'}">${ciContains ? '是' : '否'}</span></div>`;
+    target.innerHTML = html;
+  }
+  function kv(k, v) { return `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`; }
+
+  /* ---------- 核对结果 ---------- */
+  function renderResults() {
+    sectionResults.hidden = false;
+    sectionDownload.hidden = false;
+    resultsGrid.innerHTML = '';
+    renderConflictPanel();
+
+    state.groupKeys.forEach((g, idx) => {
+      const r = state.groupResults[g];
+      const nVal = state.annotatedN[g] || '';
+
+      const paperNote = state.isPaperCase
+        ? '<span class="paper-note" style="font-size:11px;color:#8c959f;margin-left:6px">（默认 n=6 仅演示核对；统计正式按 3 个窝均值计算）</span>'
+        : '';
+
+      const groupDiv = document.createElement('div');
+      groupDiv.className = 'group-result';
+      groupDiv.dataset.groupIndex = idx;
+      groupDiv.innerHTML = `
+        <h3 data-group-index="${idx}">处理组：${escapeHtml(g)}</h3>
+        <div class="count-row"><span>原始读数条数</span><span class="count-num">${r.readingCount}</span></div>
+        <div class="count-row"><span>按编号计实验单位数</span><span class="count-num">${r.uniqueUnitCount}</span></div>
+        <div class="n-input-row">
+          <label style="font-size:13px;color:#57606a">图注 n：</label>
+          <input type="number" min="1" step="1" value="${escapeAttr(nVal)}" data-group-index="${idx}" />
+          ${paperNote}
+          <span class="status-badge status-invalid" data-status-index="${idx}">请填写 n</span>
+        </div>
+        <ul class="unit-list"></ul>
+      `;
+      resultsGrid.appendChild(groupDiv);
+
+      // 填状态
+      updateGroupStatusDOM(idx, g);
+
+      // 填单位列表
+      const ul = groupDiv.querySelector('.unit-list');
+      const unitIds = Object.keys(r.unitDetails).sort();
+      for (const u of unitIds) {
+        const d = r.unitDetails[u];
+        const nReadings = d.lines.length;
+
+        const li = document.createElement('li');
+        li.innerHTML = `
+          <button type="button">
+            <span>${escapeHtml(u)} <span class="filename" style="font-size:12px">（${nReadings} 条读数）</span></span>
+          </button>
+          <div class="unit-detail"><ul></ul></div>
+        `;
+        const detailUl = li.querySelector('.unit-detail ul');
+        const pairs = d.lines.map((ln, i) => ({ line: ln, raw: d.valueRaws[i] }))
+          .sort((a, b) => a.line - b.line);
+        for (const p of pairs) {
+          const sub = document.createElement('li');
+          sub.textContent = `第 ${p.line} 行，读数 ${p.raw}`;
+          detailUl.appendChild(sub);
+        }
+        li.querySelector('button').addEventListener('click', () => {
+          li.classList.toggle('expanded');
+        });
+        ul.appendChild(li);
+      }
+
+      // n 输入事件
+      const nInput = groupDiv.querySelector('input[type=number]');
+      nInput.addEventListener('input', () => {
+        state.annotatedN[g] = nInput.value;
+        updateGroupStatusDOM(idx, g);
+        updateDownloadButton();
+      });
+    });
+  }
+
+  function updateGroupStatusDOM(idx, group) {
+    const r = state.groupResults[group];
+    if (!r) return;
+    const nVal = state.annotatedN[group] || '';
+    const nNum = Number(nVal);
+
+    let cls, txt;
+    if (nVal === '') {
+      cls = 'status-invalid'; txt = '请填写 n';
+    } else if (!Number.isFinite(nNum) || !Number.isInteger(nNum) || nNum <= 0) {
+      cls = 'status-invalid'; txt = '非法输入（需正整数）';
+    } else if (nNum === r.uniqueUnitCount) {
+      cls = 'status-match'; txt = '一致';
+    } else {
+      cls = 'status-mismatch'; txt = '需核对';
+    }
+    const el = document.querySelector(`[data-status-index="${idx}"]`);
+    if (!el) return;
+    // 直接在同一个 span 上更新 class 和 textContent，保留 data-status-index
+    el.className = 'status-badge ' + cls;
+    el.textContent = txt;
+  }
+
+  /* ---------- 下载按钮 ---------- */
+  function downloadConditions() {
+    // 再次走一遍统一条件
+    if (!state.hasValidData) return { ok: false, reason: '数据未通过核对（解析/映射/校验有错误、组数不对或存在跨组冲突）' };
+    const meaning = (state.unitMeaning || '').trim();
+    if (meaning === '') return { ok: false, reason: '请先填写实验单位含义' };
+    for (const g of state.groupKeys) {
+      const nVal = (state.annotatedN[g] || '').trim();
+      const nNum = Number(nVal);
+      if (nVal === '' || !Number.isFinite(nNum) || !Number.isInteger(nNum) || nNum <= 0) {
+        return { ok: false, reason: '请为两个处理组都填写有效的正整数 n' };
+      }
+    }
+    return { ok: true };
+  }
+
+  function updateDownloadButton() {
+    const cond = downloadConditions();
+    btnDownload.disabled = !cond.ok;
+    if (cond.ok) {
+      // 状态已经是可下载
+    } else {
+      downloadStatus.textContent = '';
+    }
+  }
+
+  /* ---------- HTML 转义 ---------- */
+  function escapeHtml(s) {
+    if (s == null) return '';
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  function escapeAttr(s) {
+    return escapeHtml(s).replace(/`/g, '&#96;');
+  }
+
+  /* ---------- 事件 ---------- */
+  fileInput.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+
+    // 【立刻在 arrayBuffer() 之前】占坑 + 彻底清空 + 锁交互 + 停用下载 + 显示读取状态
+    const mySeq = ++state.loadSeq;
+    state.sourceFileName = file.name;
+    state.unitMeaning = '';
+    state.annotatedN = Object.create(null);
+    state.groupResults = Object.create(null);
+    state.conflicts = [];
+    state.errors = [{ line: '—', message: `正在读取 ${file.name}…` }];
+    state.hasValidData = false;
+    state.groupKeys = [];
+    state.parsed = null;
+    state.colMap = { group: -1, unit: -1, value: -1 };
+    // 读取前清空公开案例状态
+    state.isPaperCase = false;
+    state.paperMeta = null;
+    state.statsByRow = null;
+    state.statsByUnit = null;
+    state.unitMeans = Object.create(null);
+
+    // 清空预览 + 清空列映射下拉 options（防止读取时还显示上一份文件的表头）
+    previewTable.innerHTML = '';
+    mapGroupSel.innerHTML = '<option value="-1">— 未选择 —</option>';
+    mapUnitSel.innerHTML = '<option value="-1">— 未选择 —</option>';
+    mapValueSel.innerHTML = '<option value="-1">— 未选择 —</option>';
+    unitMeaningInput.value = '';
+
+    // 锁所有交互控件 → 读取中 / 失败时无法手动触发重新核对
+    mapGroupSel.disabled = true;
+    mapUnitSel.disabled = true;
+    mapValueSel.disabled = true;
+    unitMeaningInput.disabled = true;
+
+    btnDownload.disabled = true;
+    downloadStatus.style.color = '#0969da';
+    downloadStatus.textContent = `正在读取 ${file.name}…`;
+    filenameDisplay.textContent = `当前：${file.name}（读取中）`;
+    hideResults();
+    hidePaperStats();
+    renderErrors();
+
+    // 先清空文件选择器 → 让同一路径/同一文件可以再次导入
+    fileInput.value = '';
+
+    let text;
+    try {
+      const buf = await file.arrayBuffer();
+      if (mySeq !== state.loadSeq) return; // 后来的请求已经占坑，旧 async 放弃
+      const decoder = new TextDecoder('utf-8');
+      text = decoder.decode(buf);
+      if (mySeq !== state.loadSeq) return;
+    } catch (err) {
+      if (mySeq !== state.loadSeq) return;
+      // 读取失败 → 页面内说明原因，保持列映射/单位输入锁定，保持下载停用
+      const msg = (err && err.message ? err.message : String(err)) +
+        '（可能文件被占用、损坏或不可读）';
+      state.errors = [{ line: '—', message: `读取文件失败：${msg}` }];
+      state.hasValidData = false;
+      btnDownload.disabled = true;
+      downloadStatus.style.color = '#cf222e';
+      downloadStatus.textContent = '读取失败';
+      filenameDisplay.textContent = `读取失败：${file.name}`;
+      hideResults();
+      renderErrors();
+      // select / unitMeaningInput 保持 disabled，state.parsed 保持 null
+      return;
+    }
+
+    if (mySeq !== state.loadSeq) return;
+
+    downloadStatus.style.color = '';
+    downloadStatus.textContent = '';
+    filenameDisplay.textContent = `当前：${file.name}`;
+
+    // 交给 loadCSV，复用同一个 mySeq（一次导入只增一次 loadSeq）
+    loadCSV(text, file.name, { forceDefaults: false, seq: mySeq });
+  });
+
+  btnResetSample.addEventListener('click', () => {
+    const seq = ++state.loadSeq;
+    filenameDisplay.textContent = '当前：自制样例';
+    loadCSV(Audit.DEFAULT_CSV, '自制样例', { forceDefaults: true, seq });
+  });
+
+  btnLoadPaper.addEventListener('click', () => {
+    const seq = ++state.loadSeq;
+    filenameDisplay.textContent = '当前：公开论文案例（Lazic et al. 2018）';
+    const paper = Audit.PAPER_CASE;
+    loadCSV(paper.csv, '公开论文案例（Lazic et al. 2018）', {
+      seq,
+      isPaperCase: true,
+      unitMeaning: paper.defaultUnitMeaning,
+    });
+  });
+
+  [mapGroupSel, mapUnitSel, mapValueSel].forEach((sel) => {
+    sel.addEventListener('change', revalidateAndCount);
+  });
+
+  unitMeaningInput.addEventListener('input', () => {
+    state.unitMeaning = unitMeaningInput.value;
+    updateDownloadButton();
+  });
+
+  btnDownload.addEventListener('click', () => {
+    // 再次检查
+    const cond = downloadConditions();
+    if (!cond.ok) {
+      btnDownload.disabled = true;
+      downloadStatus.textContent = '';
+      downloadStatus.style.color = '#cf222e';
+      downloadStatus.textContent = '无法下载：' + cond.reason;
+      return;
+    }
+    downloadStatus.style.color = '';
+
+    const md = Audit.buildReport({
+      sourceFileName: state.sourceFileName,
+      unitMeaning: state.unitMeaning,
+      groupResults: state.groupResults,
+      annotatedN: state.annotatedN,
+      conflicts: state.conflicts,
+      // 公开案例附加内容（仅当加载了公开案例且有有效统计结果时才附加）
+      paperMeta: state.isPaperCase ? state.paperMeta : null,
+      statsByUnit: state.isPaperCase ? state.statsByUnit : null,
+      unitMeans: state.isPaperCase ? state.unitMeans : null,
+    });
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'replicate-audit-report.md';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    downloadStatus.textContent = '已下载 replicate-audit-report.md';
+  });
+
+  /* ---------- 启动 ---------- */
+  function bootstrap() {
+    filenameDisplay.textContent = '当前：自制样例';
+    loadCSV(Audit.DEFAULT_CSV, '自制样例', { forceDefaults: true });
+  }
+
+  document.addEventListener('DOMContentLoaded', bootstrap);
+})();
+
+</script>
+</body>
+</html>
