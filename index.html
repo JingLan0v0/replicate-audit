@@ -22,6 +22,7 @@
           <input type="file" id="file-input" accept=".csv,text/csv" hidden />
         </label>
         <button class="btn ghost" id="btn-reset-sample" type="button">恢复自制样例</button>
+        <button class="btn ghost" id="btn-load-paper" type="button">加载公开论文案例</button>
         <span class="filename" id="filename-display">当前：自制样例</span>
       </div>
     </section>
@@ -70,6 +71,26 @@
       </div>
     </section>
 
+    <!-- 公开案例：复算结果 -->
+    <section class="card" id="section-paper-stats" hidden>
+      <h2>公开案例复算</h2>
+      <div class="paper-meta" id="paper-meta"></div>
+      <div class="stats-columns">
+        <div class="stats-col stats-col-wrong">
+          <h3>逐条读数计算 · <span class="tag-wrong">错误示范</span></h3>
+          <p class="stats-note">把每组 6 条读数直接送进检验，忽略了每个实验单位内部两次读数的伪重复。</p>
+          <div class="stats-body" id="stats-body-row"></div>
+        </div>
+        <div class="stats-col stats-col-correct">
+          <h3>按实验单位计算 · <span class="tag-correct">正式结果</span></h3>
+          <p class="stats-note">先对每窝读数取算术平均，再以每组 3 个窝均值做等方差双侧两独立样本 t 检验，每窝权重相等。</p>
+          <div class="unit-mean-list" id="unit-mean-list"></div>
+          <div class="stats-body" id="stats-body-unit"></div>
+        </div>
+      </div>
+      <div class="stats-assumptions" id="stats-assumptions"></div>
+    </section>
+
     <!-- 下载 -->
     <section class="card" id="section-download" hidden>
       <div class="download-row">
@@ -84,6 +105,7 @@
   </main>
 
   <script defer src="audit.js"></script>
+  <script defer src="statistics.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>

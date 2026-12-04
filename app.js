@@ -27,12 +27,16 @@
     annotatedN: Object.create(null),
     groupResults: Object.create(null),
     conflicts: [],
-    errors: [], // 当前展示的错误（解析 + 映射 + 校验 + 恰好两组）
-    hasValidData: false, // 数据有效且恰好两组且无冲突
-    // 额外用于状态 DOM 索引
-    groupKeys: [], // 当前有效数据的组名列表，稳定顺序
-    // 竞态 token
+    errors: [],
+    hasValidData: false,
+    groupKeys: [],
     loadSeq: 0,
+    // 公开案例状态
+    isPaperCase: false,
+    paperMeta: null,
+    statsByRow: null,
+    statsByUnit: null,
+    unitMeans: Object.create(null),
   };
 
   /* ---------- DOM ---------- */
@@ -56,6 +60,13 @@
   const sectionDownload = $('section-download');
   const btnDownload = $('btn-download');
   const downloadStatus = $('download-status');
+  const btnLoadPaper = $('btn-load-paper');
+  const sectionPaperStats = $('section-paper-stats');
+  const paperMeta = $('paper-meta');
+  const statsBodyRow = $('stats-body-row');
+  const unitMeanList = $('unit-mean-list');
+  const statsBodyUnit = $('stats-body-unit');
+  const statsAssumptions = $('stats-assumptions');
 
   /* ================================================================
    * loadCSV —— 统一入口，重置所有状态
@@ -74,25 +85,32 @@
 
     // 立刻清空旧结果
     state.sourceFileName = fileName;
-    state.unitMeaning = options.forceDefaults ? Audit.DEFAULT_UNIT_MEANING : '';
+    state.unitMeaning = options.unitMeaning || (options.forceDefaults ? Audit.DEFAULT_UNIT_MEANING : '');
     state.annotatedN = Object.create(null);
     state.groupResults = Object.create(null);
     state.conflicts = [];
     state.errors = [];
     state.hasValidData = false;
     state.groupKeys = [];
+    // 公开案例状态每次清空，opts.isPaperCase 在解析后再根据解析结果切换
+    state.isPaperCase = false;
+    state.paperMeta = null;
+    state.statsByRow = null;
+    state.statsByUnit = null;
+    state.unitMeans = Object.create(null);
 
     // 立即停用下载 + 隐藏结果 + 清空下载状态
     btnDownload.disabled = true;
     downloadStatus.textContent = '';
     hideResults();
-    renderErrors(); // 清空显示的错误
+    hidePaperStats();
+    renderErrors();
 
     unitMeaningInput.value = state.unitMeaning;
 
     // 解析
     const parsed = Audit.parseCSV(rawText);
-    if (mySeq !== state.loadSeq) return; // 竞态保护，旧请求被丢弃
+    if (mySeq !== state.loadSeq) return;
     state.parsed = parsed;
     state.errors = parsed.errors.slice();
 
@@ -112,13 +130,34 @@
 
     revalidateAndCount();
 
-    // 如果是恢复样例，回填默认 n
-    if (options.forceDefaults) {
+    // 如果是恢复样例 / 公开案例，回填默认 n
+    if (options.forceDefaults || options.isPaperCase) {
+      // 提前设置 isPaperCase，让 renderResults 里的 "演示填法" 提示能正确渲染
+      if (options.isPaperCase && state.hasValidData && state.groupKeys.length === 2) {
+        state.isPaperCase = true;
+        const paper = Audit.PAPER_CASE;
+        state.paperMeta = {
+          title: paper.title,
+          sourceUrl: paper.sourceUrl,
+          assignment: paper.assignment,
+        };
+      }
       for (const g of Object.keys(state.groupResults)) {
         state.annotatedN[g] = '6';
       }
       renderResults();
       updateDownloadButton();
+    }
+
+    // 公开案例：计算并渲染两种口径的统计结果 + 锁定列映射/单位含义
+    if (options.isPaperCase && state.hasValidData && state.groupKeys.length === 2) {
+      computeAndRenderPaperStats();
+      mapGroupSel.disabled = true;
+      mapUnitSel.disabled = true;
+      mapValueSel.disabled = true;
+      unitMeaningInput.disabled = true;
+    } else {
+      hidePaperStats();
     }
   }
 
@@ -355,6 +394,118 @@
     conflictBox.hidden = true;
   }
 
+  /* ---------- 公开案例统计 ---------- */
+  function hidePaperStats() {
+    sectionPaperStats.hidden = true;
+    paperMeta.innerHTML = '';
+    statsBodyRow.innerHTML = '';
+    statsBodyUnit.innerHTML = '';
+    unitMeanList.innerHTML = '';
+    statsAssumptions.innerHTML = '';
+  }
+
+  function computeAndRenderPaperStats() {
+    const paper = Audit.PAPER_CASE;
+    const gTreat = paper.groupLabels.treatment; // VPA
+    const gCtrl = paper.groupLabels.control;    // SAL
+    const SR = window.Statistics;
+    if (!SR) { console.error('statistics.js 未加载'); return; }
+
+    // 1. 聚合
+    const agg = SR.aggregateByUnit(state.groupResults);
+    state.unitMeans = agg;
+
+    // 2. 按原始读数直接送 t 检验（错误示范）
+    const allTreat = state.groupResults[gTreat].unitDetails;
+    const allCtrl = state.groupResults[gCtrl].unitDetails;
+    const rowsTreat = []; for (const u of Object.keys(allTreat)) rowsTreat.push(...allTreat[u].values);
+    const rowsCtrl = [];  for (const u of Object.keys(allCtrl))  rowsCtrl.push(...allCtrl[u].values);
+    // meanDiff = VPA − SAL（与按窝口径保持一致）
+    state.statsByRow = SR.equalVarTTest(rowsTreat, rowsCtrl);
+
+    // 3. 按单位均值检验（正式）
+    const meansTreat = agg[gTreat].map(x => x.mean);
+    const meansCtrl  = agg[gCtrl].map(x => x.mean);
+    state.statsByUnit = SR.equalVarTTest(meansTreat, meansCtrl);
+
+    renderPaperStats();
+    sectionPaperStats.hidden = false;
+  }
+
+  function renderPaperStats() {
+    // ---- 元信息 ----
+    const m = state.paperMeta;
+    paperMeta.innerHTML =
+      `<div class="meta-row"><strong>文献：</strong>${m.title}</div>` +
+      `<div class="meta-row"><strong>原文：</strong><a href="${m.sourceUrl}" target="_blank" rel="noopener">查看原始数据与分析</a></div>` +
+      `<div class="meta-row"><strong>处理分配：</strong>${m.assignment}</div>`;
+
+    // ---- 逐条读数（错误示范）----
+    renderStatsBody(statsBodyRow, state.statsByRow, '每条读数', '每条读数');
+
+    // ---- 各实验单位均值表 ----
+    const groups = Object.keys(state.unitMeans);
+    let umh = '';
+    for (const g of groups) {
+      umh += `<div class="unit-mean-group"><h4>处理组：${g}</h4>`;
+      umh += `<table><thead><tr><th>单位</th><th>源行号</th><th>读数</th><th class="num">均值</th></tr></thead><tbody>`;
+      for (const u of state.unitMeans[g]) {
+        const pairs = u.lines.map((ln, i) => ({ line: ln, v: u.values[i] }))
+          .sort((a, b) => a.line - b.line);
+        umh += `<tr><td>${u.unitId}</td>` +
+          `<td>${pairs.map(x => x.line).join(', ')}</td>` +
+          `<td>${pairs.map(x => x.v.toFixed(4)).join(', ')}</td>` +
+          `<td class="num">${u.mean.toFixed(5)}</td></tr>`;
+      }
+      umh += `</tbody></table></div>`;
+    }
+    unitMeanList.innerHTML = umh;
+
+    // ---- 按单位正式结果 ----
+    renderStatsBody(statsBodyUnit, state.statsByUnit, '每窝均值', '每窝均值');
+
+    // ---- 假设说明 ----
+    const isByUnit = state.statsByUnit && state.statsByUnit.ok;
+    const containsZero = isByUnit &&
+      state.statsByUnit.ci95[0] <= 0 && 0 <= state.statsByUnit.ci95[1];
+    let html = '<h4>方法与假设</h4><ul>';
+    html += '<li><strong>方法：</strong>等方差（合并方差）、双侧、非配对 Student t 检验。均值差方向：VPA − SAL。</li>';
+    html += '<li><strong>独立性：</strong>每窝是独立实验单位；逐条读数口径违反这一假设，导致伪重复、p 值偏小。</li>';
+    html += '<li><strong>近似正态：</strong>每组内的读数或单位均值近似正态分布（本案例样本量小，假设较脆弱）。</li>';
+    html += '<li><strong>等方差：</strong>两组的总体方差相等（合并方差估计）。</li>';
+    if (isByUnit) {
+      if (containsZero) {
+        html += '<li><strong>结果解释：</strong>按窝计算的 95% 置信区间包含 0，在 α = 0.05 下不能拒绝原假设。这不能"证明没有差异"，只说明当前样本量下未检测到显著差异。</li>';
+      } else {
+        html += '<li><strong>结果解释：</strong>95% 置信区间不包含 0，在 α = 0.05 下拒绝原假设。</li>';
+      }
+    }
+    html += '</ul>';
+    statsAssumptions.innerHTML = html;
+  }
+
+  function renderStatsBody(target, stats, nLabelA, nLabelB) {
+    if (!stats) { target.innerHTML = ''; return; }
+    const SR = window.Statistics;
+    if (!stats.ok) {
+      target.innerHTML = `<div class="stats-error">⚠ ${stats.reason || '计算未完成'}</div>`;
+      return;
+    }
+    const fmt = (x) => SR.formatNum(x, 6);
+    const fmt5 = (x) => SR.formatNum(x, 5);
+    const ciContains = stats.ci95[0] <= 0 && 0 <= stats.ci95[1];
+    let html = '';
+    html += kv('每组 n', `${stats.n1} / ${stats.n2}`);
+    html += kv('自由度 (df)', String(stats.df));
+    html += kv('均值差（VPA − SAL）', fmt5(stats.meanDiff));
+    html += kv('t 值', fmt5(stats.t));
+    html += kv('双侧 p 值', SR.formatPValue(stats.pTwoSided));
+    html += `<div class="kv ci"><span class="k">95% CI</span><span class="v">[${fmt5(stats.ci95[0])}, ${fmt5(stats.ci95[1])}]</span></div>`;
+    html += `<div class="kv"><span class="k">区间包含 0？</span><span class="v ${ciContains ? 'sig-no' : 'sig-yes'}">${ciContains ? '是' : '否'}</span></div>`;
+    target.innerHTML = html;
+  }
+  function kv(k, v) { return `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`; }
+
   /* ---------- 核对结果 ---------- */
   function renderResults() {
     sectionResults.hidden = false;
@@ -366,6 +517,10 @@
       const r = state.groupResults[g];
       const nVal = state.annotatedN[g] || '';
 
+      const paperNote = state.isPaperCase
+        ? '<span class="paper-note" style="font-size:11px;color:#8c959f;margin-left:6px">（默认 n=6 仅演示核对；统计正式按 3 个窝均值计算）</span>'
+        : '';
+
       const groupDiv = document.createElement('div');
       groupDiv.className = 'group-result';
       groupDiv.dataset.groupIndex = idx;
@@ -376,6 +531,7 @@
         <div class="n-input-row">
           <label style="font-size:13px;color:#57606a">图注 n：</label>
           <input type="number" min="1" step="1" value="${escapeAttr(nVal)}" data-group-index="${idx}" />
+          ${paperNote}
           <span class="status-badge status-invalid" data-status-index="${idx}">请填写 n</span>
         </div>
         <ul class="unit-list"></ul>
@@ -503,6 +659,12 @@
     state.groupKeys = [];
     state.parsed = null;
     state.colMap = { group: -1, unit: -1, value: -1 };
+    // 读取前清空公开案例状态
+    state.isPaperCase = false;
+    state.paperMeta = null;
+    state.statsByRow = null;
+    state.statsByUnit = null;
+    state.unitMeans = Object.create(null);
 
     // 清空预览 + 清空列映射下拉 options（防止读取时还显示上一份文件的表头）
     previewTable.innerHTML = '';
@@ -522,6 +684,7 @@
     downloadStatus.textContent = `正在读取 ${file.name}…`;
     filenameDisplay.textContent = `当前：${file.name}（读取中）`;
     hideResults();
+    hidePaperStats();
     renderErrors();
 
     // 先清空文件选择器 → 让同一路径/同一文件可以再次导入
@@ -562,10 +725,20 @@
   });
 
   btnResetSample.addEventListener('click', () => {
-    // 恢复样例也先占坑，覆盖任何进行中的 async 读取
     const seq = ++state.loadSeq;
     filenameDisplay.textContent = '当前：自制样例';
     loadCSV(Audit.DEFAULT_CSV, '自制样例', { forceDefaults: true, seq });
+  });
+
+  btnLoadPaper.addEventListener('click', () => {
+    const seq = ++state.loadSeq;
+    filenameDisplay.textContent = '当前：公开论文案例（Lazic et al. 2018）';
+    const paper = Audit.PAPER_CASE;
+    loadCSV(paper.csv, '公开论文案例（Lazic et al. 2018）', {
+      seq,
+      isPaperCase: true,
+      unitMeaning: paper.defaultUnitMeaning,
+    });
   });
 
   [mapGroupSel, mapUnitSel, mapValueSel].forEach((sel) => {
@@ -595,6 +768,10 @@
       groupResults: state.groupResults,
       annotatedN: state.annotatedN,
       conflicts: state.conflicts,
+      // 公开案例附加内容（仅当加载了公开案例且有有效统计结果时才附加）
+      paperMeta: state.isPaperCase ? state.paperMeta : null,
+      statsByUnit: state.isPaperCase ? state.statsByUnit : null,
+      unitMeans: state.isPaperCase ? state.unitMeans : null,
     });
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);

@@ -31,6 +31,27 @@
   Audit.DEFAULT_UNIT_MEANING = '独立接受处理的材料编号';
 
   /* ================================================================
+   * 公开论文案例（Lazic, Clarke-Williams & Munafò, 2018）
+   * Analysis 1 & 4 — 分配到母鼠，每窝两只幼鼠读数
+   * 3 窝 SAL vs 3 窝 VPA，每窝 2 条读数
+   * ================================================================ */
+  Audit.PAPER_CASE = {
+    title: 'Lazic, Clarke-Williams & Munafò (2018) Analysis 1 & 4',
+    sourceUrl: 'https://pdixon.stat.iastate.edu/stat571/readings/Lazic%202018%20Replication%20code.pdf',
+    assignment: '处理分配给母鼠；每窝记录两只幼鼠的读数。按窝算，每组 3 个独立实验单位、6 条观察记录。',
+    groupLabels: { treatment: 'VPA', control: 'SAL' },
+    defaultUnitMeaning: '独立分配处理的一窝',
+    csv:
+      'group,unit_id,value\r\n' +
+      'SAL,C,6.7752\r\nSAL,C,4.9948\r\n' +
+      'SAL,D,6.5769\r\nSAL,D,8.1351\r\n' +
+      'SAL,E,5.8470\r\nSAL,E,5.9803\r\n' +
+      'VPA,H,4.5258\r\nVPA,H,5.3587\r\n' +
+      'VPA,I,5.4880\r\nVPA,I,5.3566\r\n' +
+      'VPA,J,5.6953\r\nVPA,J,5.0725',
+  };
+
+  /* ================================================================
    * parseCSV
    * ================================================================ */
   Audit.parseCSV = function (raw) {
@@ -432,12 +453,21 @@
       .replace(/\r/g, '\\r');
   }
 
-  Audit.buildReport = function ({ sourceFileName, unitMeaning, groupResults, annotatedN, conflicts }) {
+  Audit.buildReport = function ({ sourceFileName, unitMeaning, groupResults, annotatedN, conflicts, paperMeta, statsByUnit, unitMeans }) {
     const lines = [];
     lines.push('# Replicate Audit 报告', '');
     lines.push(`- 来源文件：${sourceFileName}`);
     lines.push(`- 生成时间：${new Date().toLocaleString('zh-CN', { hour12: false })}`);
-    lines.push(`- 实验单位含义：${unitMeaning || '（未填写）'}`, '');
+    lines.push(`- 实验单位含义：${unitMeaning || '（未填写）'}`);
+
+    if (paperMeta) {
+      lines.push('');
+      lines.push('## 公开论文案例来源', '');
+      lines.push(`- 文献：${paperMeta.title}`);
+      lines.push(`- URL：${paperMeta.sourceUrl}`);
+      lines.push(`- 处理分配：${paperMeta.assignment}`);
+    }
+    lines.push('');
 
     if (conflicts && conflicts.length > 0) {
       lines.push('## ⚠ 跨组编号冲突（暂停核对）', '');
@@ -483,6 +513,58 @@
         );
       }
       lines.push('');
+    }
+
+    // ===== 公开案例附加：各实验单位均值 + 正式复算结果 =====
+    if (unitMeans && statsByUnit) {
+      lines.push('## 各实验单位的均值（先按单位聚合再检验）', '');
+      for (const g of Object.keys(unitMeans)) {
+        lines.push(`### 处理组：${g}`, '');
+        lines.push('| 单位编号 | 源文件行号 | 原始读数 | 单位均值 |');
+        lines.push('| --- | --- | --- | --- |');
+        for (const u of unitMeans[g]) {
+          const pairs = u.lines.map((ln, i) => ({ line: ln, raw: u.values[i] }))
+            .sort((a, b) => a.line - b.line);
+          lines.push(
+            `| ${mdEscape(u.unitId)} | ${mdEscape(pairs.map(x=>x.line).join(', '))} | ${mdEscape(pairs.map(x=>x.raw.toFixed(4)).join(', '))} | ${u.mean.toFixed(5)} |`
+          );
+        }
+        lines.push('');
+      }
+
+      lines.push('## 正式复算结果（按实验单位，等方差双侧两独立样本 t 检验）', '');
+      lines.push('- 口径：先对每窝的两条读数取算术平均，再以每组 3 个窝均值做检验');
+      lines.push('- 原假设：两组均值相等（H₀：μ_VPA - μ_SAL = 0）');
+      lines.push('- 均值差方向：VPA 均值减 SAL 均值');
+      lines.push('- 方法：等方差、双侧、非配对 t 检验；合并方差；Student t 分布');
+      lines.push('- 假设：独立性、近似正态、等方差；当区间包含 0 时表示不能拒绝 H₀');
+      lines.push('');
+      if (statsByUnit.ok) {
+        const f = (x) => (Number(x.toFixed(5))).toString();
+        const fmtP = (p) => {
+          const S = (typeof window !== 'undefined' && window.Statistics) ||
+                     (typeof Statistics !== 'undefined' ? Statistics : null);
+          if (S && typeof S.formatPValue === 'function') return S.formatPValue(p);
+          // 回退：无 Statistics 时用普通精度（旧逻辑）
+          return (Number(p.toFixed(6))).toString();
+        };
+        lines.push(`| 指标 | 数值 |`);
+        lines.push(`| --- | --- |`);
+        lines.push(`| 每组 n | ${statsByUnit.n1} / ${statsByUnit.n2} |`);
+        lines.push(`| 自由度 | ${statsByUnit.df} |`);
+        lines.push(`| 均值差（VPA − SAL） | ${f(statsByUnit.meanDiff)} |`);
+        lines.push(`| t 值 | ${f(statsByUnit.t)} |`);
+        lines.push(`| 双侧 p 值 | ${fmtP(statsByUnit.pTwoSided)} |`);
+        lines.push(`| 95% CI | [${f(statsByUnit.ci95[0])}, ${f(statsByUnit.ci95[1])}] |`);
+        lines.push('');
+        if (statsByUnit.ci95[0] <= 0 && 0 <= statsByUnit.ci95[1]) {
+          lines.push('> **解释**：95% 置信区间包含 0，在 α = 0.05 下不能拒绝原假设；这不能"证明没有差异"，只说明当前样本量下未检测到显著差异。', '');
+        } else {
+          lines.push('> **解释**：95% 置信区间不包含 0，在 α = 0.05 下拒绝原假设。', '');
+        }
+      } else {
+        lines.push(`⚠ 统计计算未完成：${statsByUnit.reason || '未知原因'}`, '');
+      }
     }
 
     lines.push('---');
